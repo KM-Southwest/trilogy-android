@@ -1,5 +1,6 @@
 package com.trilogy.workspace
 
+import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -26,6 +27,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -86,21 +88,80 @@ import java.time.format.DateTimeFormatter
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val crashPrefs = getSharedPreferences("trilogy_crash_prefs", Context.MODE_PRIVATE)
+        val prevHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            try {
+                val trace = android.util.Log.getStackTraceString(throwable).take(2500)
+                crashPrefs.edit().putString("last_crash", trace).commit()
+            } catch (_: Exception) {
+            }
+            prevHandler?.uncaughtException(thread, throwable)
+        }
         AlarmHelper.ensureChannel(this)
         setContent {
             val context = LocalContext.current
             val store = remember { SecureStore(context) }
             var themePreset by remember { mutableStateOf(store.themePreset) }
+            var lastCrash by remember { mutableStateOf(crashPrefs.getString("last_crash", "") ?: "") }
             TrilogyTheme(presetKey = themePreset) {
-                TrilogyApp(
-                    store = store,
-                    themePreset = themePreset,
-                    onThemeChanged = { nextKey ->
-                        store.themePreset = nextKey
-                        themePreset = nextKey
-                    }
-                )
+                if (lastCrash.isNotEmpty()) {
+                    CrashRecoveryScreen(
+                        trace = lastCrash,
+                        onDismiss = {
+                            crashPrefs.edit().remove("last_crash").apply()
+                            lastCrash = ""
+                        },
+                        onResetCache = {
+                            LocalRepository(context).clearAll()
+                            crashPrefs.edit().remove("last_crash").apply()
+                            lastCrash = ""
+                        }
+                    )
+                } else {
+                    TrilogyApp(
+                        store = store,
+                        themePreset = themePreset,
+                        onThemeChanged = { nextKey ->
+                            store.themePreset = nextKey
+                            themePreset = nextKey
+                        }
+                    )
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun CrashRecoveryScreen(
+    trace: String,
+    onDismiss: () -> Unit,
+    onResetCache: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(TrilogyColors.BgRoot)
+            .padding(20.dp)
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text("Detail Crash Terakhir", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TrilogyColors.Danger)
+        Text("Kirim teks di bawah ini ke chat supaya langsung kuperbaiki 100%:", fontSize = 12.sp, color = TrilogyColors.TextMuted)
+        Card(
+            colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(trace, fontSize = 10.sp, color = TrilogyColors.TextPrimary, modifier = Modifier.padding(12.dp))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(
+                onClick = onResetCache,
+                colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent)
+            ) { Text("Reset Cache") }
+            OutlinedButton(onClick = onDismiss) { Text("Lanjut Buka") }
         }
     }
 }
@@ -134,6 +195,9 @@ fun TrilogyApp(
     var isLoading by remember { mutableStateOf(false) }
     var showGlobalSearch by remember { mutableStateOf(false) }
     var showModeMenu by remember { mutableStateOf(false) }
+    var showAuthWarning by remember { mutableStateOf(false) }
+    var authWarningMsg by remember { mutableStateOf("") }
+    var settingsInitialTab by remember { mutableIntStateOf(0) }
 
     // Master PIN & Per-Module PIN enforcement (synced from PC)
     var masterUnlocked by remember { mutableStateOf(!PinSecurity.isMasterPinEnabled(repo)) }
@@ -158,13 +222,13 @@ fun TrilogyApp(
 
     fun triggerSync() {
         if (!store.isSignedIn()) {
-            activeTab = AppTab.AKUN
-            statusMsg = "Login ke akun Supabase terlebih dahulu."
+            authWarningMsg = "Anda belum login ke akun Supabase. Silakan login terlebih dahulu untuk menyinkronkan data."
+            showAuthWarning = true
             return
         }
         if (store.encryptRecords && store.passphrase.isEmpty()) {
-            activeTab = AppTab.AKUN
-            statusMsg = "Isi passphrase enkripsi TWENC1 terlebih dahulu."
+            authWarningMsg = "Passphrase enkripsi TWENC1 belum diisi. Buka Keamanan & Cloud untuk mengisinya."
+            showAuthWarning = true
             return
         }
         scope.launch {
@@ -274,7 +338,7 @@ fun TrilogyApp(
                     statusMsg = statusMsg,
                     appMode = appMode,
                     onSyncClick = { triggerSync() },
-                    onOpenAccount = { activeTab = AppTab.AKUN },
+                    onOpenAccount = { settingsInitialTab = 0; activeTab = AppTab.AKUN },
                     onNavigateModule = { key -> requestModuleByKey(key) }
                 )
 
@@ -314,6 +378,8 @@ fun TrilogyApp(
                     statusMsg = statusMsg,
                     appMode = appMode,
                     themePreset = themePreset,
+
+                    initialTab = settingsInitialTab,
                     onModeChanged = { m ->
                         store.appMode = m
                         appMode = m
@@ -328,6 +394,27 @@ fun TrilogyApp(
                 )
             }
         }
+    }
+
+    if (showAuthWarning) {
+        AlertDialog(
+            onDismissRequest = { showAuthWarning = false },
+            containerColor = TrilogyColors.BgSurface,
+            icon = { Icon(Icons.Filled.Warning, contentDescription = "Peringatan", tint = TrilogyColors.Warn) },
+            title = { Text(if (!store.isSignedIn()) "Anda Belum Login" else "Passphrase Belum Diisi", color = TrilogyColors.TextPrimary, fontWeight = FontWeight.Bold) },
+            text = { Text(authWarningMsg, fontSize = 13.sp, color = TrilogyColors.TextMuted) },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                    onClick = {
+                        showAuthWarning = false
+                        settingsInitialTab = 2
+                        activeTab = AppTab.AKUN
+                    }
+                ) { Text(if (!store.isSignedIn()) "Login Sekarang" else "Isi Passphrase") }
+            },
+            dismissButton = { TextButton(onClick = { showAuthWarning = false }) { Text("Nanti") } }
+        )
     }
 
     if (showGlobalSearch) {
