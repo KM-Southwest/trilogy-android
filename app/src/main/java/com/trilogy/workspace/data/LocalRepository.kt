@@ -118,4 +118,10 @@ class LocalRepository(context: Context) {
 
     @Synchronized
     fun countDirty(): Int = records.values.count { it.isDirty }
+
+    @Synchronized
+    fun clearAll() {
+        records.clear()
+        if (file.exists()) file.delete()
+    }
 }
