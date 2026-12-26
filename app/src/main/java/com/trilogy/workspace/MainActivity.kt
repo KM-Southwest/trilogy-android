@@ -170,7 +170,9 @@ fun TrilogyApp(
         scope.launch {
             isLoading = true
             statusMsg = "Menyinkronkan & mendekripsi data…"
-            val res = client.runFullSync(repo, store.passphrase)
+            val res = client.runFullSync(repo, store.passphrase) { progressText ->
+                scope.launch { statusMsg = progressText }
+            }
             isLoading = false
             res.onSuccess {
                 store.lastSyncAt = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
