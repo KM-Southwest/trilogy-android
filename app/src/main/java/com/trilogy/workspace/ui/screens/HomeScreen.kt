@@ -146,9 +146,9 @@ fun HomeScreen(
                     Button(
                         onClick = onSyncClick,
                         colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent)
-                    ) { Text(if (pendingPush > 0) "Sync (↑$pendingPush)" else "Segarkan & Sync") }
+                    ) { Text(if (pendingPush > 0) "Sync (\u2191$pendingPush)" else "Segarkan & Sync", maxLines = 1, fontSize = 12.sp) }
                     OutlinedButton(onClick = onOpenAccount) {
-                        Text("Pengaturan", color = TrilogyColors.TextPrimary)
+                        Text("Setelan", color = TrilogyColors.TextPrimary, maxLines = 1, fontSize = 12.sp)
                     }
                 }
             }
