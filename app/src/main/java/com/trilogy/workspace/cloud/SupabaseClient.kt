@@ -179,7 +179,9 @@ class SupabaseClient(private val store: SecureStore) {
                                 val table = rec.optString("table_name", "")
                                 val sid = rec.optString("sync_id", "")
                                 val updatedAt = rec.optString("updated_at", "")
-                                val del = rec.optString("deleted_at", "").ifEmpty { null }
+                                val del = if (rec.isNull("deleted_at")) null else rec.optString("deleted_at", "").let {
+                                    if (it.isBlank() || it == "null") null else it
+                                }
                                 val enc = rec.optString("payload_enc", "")
                                 val decoded: JSONObject? = if (enc.isNotEmpty() && enc != "null") {
                                     try {
