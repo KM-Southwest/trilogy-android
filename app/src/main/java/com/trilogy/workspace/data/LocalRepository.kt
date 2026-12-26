@@ -45,7 +45,7 @@ class LocalRepository(context: Context) {
                     data = o.optJSONObject("data") ?: JSONObject(),
                     updatedAt = o.optString("updated_at", ""),
                     isDirty = o.optBoolean("is_dirty", false),
-                    deletedAt = o.optString("deleted_at", "").ifEmpty { null }
+                    deletedAt = o.optString("deleted_at", "").let { if (it.isBlank() || it == "null") null else it }
                 )
                 records[keyOf(r.moduleKey, r.tableName, r.syncId)] = r
             }
@@ -107,7 +107,10 @@ class LocalRepository(context: Context) {
 
     @Synchronized
     fun list(mod: String, table: String): List<LocalRecord> =
-        records.values.filter { it.moduleKey == mod && it.tableName == table && it.deletedAt == null }
+        records.values.filter {
+            it.moduleKey == mod && it.tableName == table &&
+                (it.deletedAt == null || it.deletedAt.isBlank() || it.deletedAt == "null")
+        }
 
     @Synchronized
     fun dirtyFor(mod: String): List<LocalRecord> =
