@@ -77,12 +77,13 @@ fun SettingsScreen(
     statusMsg: String,
     appMode: String,
     themePreset: String,
+    initialTab: Int = 0,
     onModeChanged: (String) -> Unit,
     onThemeChanged: (String) -> Unit,
     onAuthChanged: (Boolean, String, String) -> Unit,
     onSync: () -> Unit,
 ) {
-    var activeTab by remember { mutableIntStateOf(0) }
+    var activeTab by remember(initialTab) { mutableIntStateOf(initialTab) }
     val tabs = listOf("Umum & Mode", "Tema", "Keamanan & Cloud", "Backup & Sistem")
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
