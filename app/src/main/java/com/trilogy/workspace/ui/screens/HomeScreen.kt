@@ -1,0 +1,419 @@
+package com.trilogy.workspace.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.trilogy.workspace.data.LocalRepository
+import com.trilogy.workspace.ui.components.TrioOrbit3D
+import com.trilogy.workspace.ui.theme.TrilogyColors
+import java.text.NumberFormat
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlin.math.abs
+
+private fun formatShortIdr(amount: Double): String {
+    val nf = NumberFormat.getNumberInstance(Locale("id", "ID")).apply { maximumFractionDigits = 0 }
+    return "${if (amount < 0) "-" else ""}Rp ${nf.format(abs(amount))}"
+}
+
+private fun greetingForNow(): String = when (LocalTime.now().hour) {
+    in 4..10 -> "Selamat pagi"
+    in 11..14 -> "Selamat siang"
+    in 15..18 -> "Selamat sore"
+    else -> "Selamat malam"
+}
+
+/**
+ * Beranda Gabungan (Unified View) — meniru tata letak PC `Trilogy Workspace`.
+ */
+@Composable
+fun HomeScreen(
+    repo: LocalRepository,
+    revision: Int,
+    signedIn: Boolean,
+    statusMsg: String,
+    appMode: String,
+    onSyncClick: () -> Unit,
+    onOpenAccount: () -> Unit,
+    onNavigateModule: (String) -> Unit,
+) {
+    val plans = remember(revision) { repo.list("planer", "plans") }
+    val activePlans = remember(plans) {
+        plans.filter { it.data.optString("status", "") != "Done" }
+            .sortedBy { it.data.optString("target_datetime", "9999") }
+    }
+    val donePlansCount = remember(plans) { plans.count { it.data.optString("status", "") == "Done" } }
+
+    val txs = remember(revision) {
+        repo.list("keuangan", "transactions")
+            .sortedByDescending { it.data.optString("occurred_at", it.updatedAt) }
+    }
+    val netBalance = remember(txs) {
+        var income = 0.0
+        var expense = 0.0
+        txs.forEach { r ->
+            val t = r.data.optString("tx_type", r.data.optString("type", "")).lowercase()
+            val amt = r.data.optDouble("amount_idr", r.data.optDouble("amount", 0.0))
+            if (t == "income" || t == "pemasukan") income += amt
+            else if (t == "expense" || t == "pengeluaran") expense += amt
+        }
+        income - expense
+    }
+
+    val notebooks = remember(revision) { repo.list("catatan", "notebooks") }
+    val lockedNbCount = remember(notebooks) {
+        notebooks.count {
+            val v = it.data.opt("is_locked")
+            v == true || v == 1 || v == "1" || v.toString().equals("true", true)
+        }
+    }
+    val pages = remember(revision) {
+        repo.list("catatan", "pages").sortedByDescending { it.updatedAt }
+    }
+    val nbNameByUid = remember(notebooks) {
+        notebooks.associate {
+            it.syncId to it.data.optString("title", it.data.optString("name", "Notebook"))
+        }
+    }
+    val recentPages = remember(pages) {
+        pages.filter {
+            val lk = it.data.opt("notebook_is_locked")
+            !(lk == true || lk == 1 || lk == "1" || lk.toString().equals("true", true))
+        }.take(5)
+    }
+    val pendingPush = remember(revision) { repo.countDirty() }
+    val todayLabel = remember {
+        LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, dd MMMM yyyy", Locale("id", "ID")))
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Hero Card + Trio Orbit 3D
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
+            border = BorderStroke(1.dp, TrilogyColors.Accent.copy(alpha = 0.55f)),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(
+                    "TRILOGY WORKSPACE · ${appMode.uppercase()}",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TrilogyColors.Secondary
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    if (signedIn) "${greetingForNow()}, siap produktif!" else "Login untuk mulai sync",
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = TrilogyColors.TextPrimary
+                )
+                Text(todayLabel, fontSize = 11.sp, color = TrilogyColors.TextMuted)
+                Spacer(Modifier.height(4.dp))
+                Text(statusMsg, fontSize = 11.sp, color = TrilogyColors.Secondary.copy(alpha = 0.85f))
+                Spacer(Modifier.height(10.dp))
+                TrioOrbit3D(onSelectModule = onNavigateModule)
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(
+                        onClick = onSyncClick,
+                        colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent)
+                    ) { Text(if (pendingPush > 0) "Sync (↑$pendingPush)" else "Segarkan & Sync") }
+                    OutlinedButton(onClick = onOpenAccount) {
+                        Text("Pengaturan", color = TrilogyColors.TextPrimary)
+                    }
+                }
+            }
+        }
+
+        // 3 Accent-Bar Module Stat Cards
+        HomeStatCard(
+            title = "Planer — Walk the Talk",
+            value = "${activePlans.size} aktif",
+            sub = "$donePlansCount selesai · ${plans.size} total rencana",
+            accent = TrilogyColors.PlanerRed,
+            onClick = { onNavigateModule("planer") }
+        )
+        HomeStatCard(
+            title = "Keuangan — Rise with Purpose",
+            value = formatShortIdr(netBalance),
+            sub = "${txs.size} transaksi · ↑$pendingPush pending sync",
+            accent = TrilogyColors.KeuanganOrange,
+            onClick = { onNavigateModule("keuangan") }
+        )
+        HomeStatCard(
+            title = "Catatan — Rebound with Pride",
+            value = "${pages.size} halaman",
+            sub = "${notebooks.size} notebook" + if (lockedNbCount > 0) " ($lockedNbCount terkunci)" else "",
+            accent = TrilogyColors.CatatanYellow,
+            onClick = { onNavigateModule("catatan") }
+        )
+
+        if (appMode != "Ringan") {
+            // Rencana Aktif (mirroring PC bottom-left panel)
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text("Rencana Aktif", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = TrilogyColors.TextPrimary)
+                            Text("Dari Walk the Talk", fontSize = 10.sp, color = TrilogyColors.TextMuted)
+                        }
+                        Text(
+                            "Kelola →",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TrilogyColors.PlanerRed,
+                            modifier = Modifier.clickable { onNavigateModule("planer") }
+                        )
+                    }
+                    if (activePlans.isEmpty()) {
+                        Text("Tidak ada rencana aktif.", fontSize = 12.sp, color = TrilogyColors.TextMuted)
+                    } else {
+                        activePlans.take(5).forEach { rec ->
+                            val d = rec.data
+                            val target = d.optString("target_datetime", "").replace("T", " ").take(16)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(TrilogyColors.BgCard)
+                                    .clickable { onNavigateModule("planer") }
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        d.optString("name", "(Tanpa judul)"),
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = TrilogyColors.TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        if (target.isNotEmpty()) "Target: $target" else d.optString("plan_type", "Tanpa Tenggat"),
+                                        fontSize = 10.sp,
+                                        color = TrilogyColors.TextMuted
+                                    )
+                                }
+                                Text(
+                                    "${d.optInt("progress", 0)}%",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TrilogyColors.Secondary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Transaksi Terbaru (mirroring PC bottom-middle panel)
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text("Transaksi Terbaru", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = TrilogyColors.TextPrimary)
+                            Text("Dari Rise with Purpose", fontSize = 10.sp, color = TrilogyColors.TextMuted)
+                        }
+                        Text(
+                            "Kelola →",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TrilogyColors.KeuanganOrange,
+                            modifier = Modifier.clickable { onNavigateModule("keuangan") }
+                        )
+                    }
+                    if (txs.isEmpty()) {
+                        Text("Belum ada transaksi.", fontSize = 12.sp, color = TrilogyColors.TextMuted)
+                    } else {
+                        txs.take(5).forEach { rec ->
+                            val d = rec.data
+                            val txType = d.optString("tx_type", d.optString("type", "")).lowercase()
+                            val isIncome = txType == "income" || txType == "pemasukan"
+                            val amt = d.optDouble("amount_idr", d.optDouble("amount", 0.0))
+                            val label = d.optString("notes", d.optString("party", d.optString("category_name", "Transaksi")))
+                                .ifBlank { d.optString("category_name", "Transaksi") }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(TrilogyColors.BgCard)
+                                    .clickable { onNavigateModule("keuangan") }
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TrilogyColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        "${d.optString("account_name", "Akun")} · ${d.optString("occurred_at", "").take(10)}",
+                                        fontSize = 10.sp,
+                                        color = TrilogyColors.TextMuted
+                                    )
+                                }
+                                Text(
+                                    "${if (isIncome) "+" else "-"}${formatShortIdr(amt)}",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isIncome) TrilogyColors.Ok else TrilogyColors.Danger
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Halaman Catatan Terbaru (mirroring PC bottom-right panel)
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text("Halaman Catatan Terbaru", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = TrilogyColors.TextPrimary)
+                            Text(
+                                "Dari Rebound with Pride" + if (lockedNbCount > 0) " ($lockedNbCount terkunci disembunyikan)" else "",
+                                fontSize = 10.sp,
+                                color = TrilogyColors.TextMuted
+                            )
+                        }
+                        Text(
+                            "Buka →",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TrilogyColors.CatatanYellow,
+                            modifier = Modifier.clickable { onNavigateModule("catatan") }
+                        )
+                    }
+                    if (recentPages.isEmpty()) {
+                        Text("Belum ada halaman catatan terbuka.", fontSize = 12.sp, color = TrilogyColors.TextMuted)
+                    } else {
+                        recentPages.forEach { rec ->
+                            val d = rec.data
+                            val nbName = nbNameByUid[d.optString("notebook_uid", "")] ?: "Notebook"
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(TrilogyColors.BgCard)
+                                    .clickable { onNavigateModule("catatan") }
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        d.optString("title", "Halaman"),
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = TrilogyColors.TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        "Diubah: ${rec.updatedAt.replace("T", " ").take(16)}",
+                                        fontSize = 10.sp,
+                                        color = TrilogyColors.TextMuted
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(TrilogyColors.Accent.copy(alpha = 0.45f))
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                ) {
+                                    Text(nbName, fontSize = 10.sp, color = TrilogyColors.TextPrimary, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeStatCard(
+    title: String,
+    value: String,
+    sub: String,
+    accent: Color,
+    onClick: () -> Unit
+) {
+    Card(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Column {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .background(accent)
+            )
+            Column(modifier = Modifier.padding(14.dp)) {
+                Text(title, fontSize = 11.sp, color = TrilogyColors.TextMuted)
+                Spacer(Modifier.height(3.dp))
+                Text(value, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = TrilogyColors.TextPrimary)
+                Text(sub, fontSize = 11.sp, color = TrilogyColors.TextMuted)
+            }
+        }
+    }
+}

@@ -1,0 +1,245 @@
+package com.trilogy.workspace.cloud
+
+import com.trilogy.workspace.data.LocalRecord
+import com.trilogy.workspace.data.LocalRepository
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+
+data class SyncSummary(
+    val planerCount: Int = 0,
+    val keuanganCount: Int = 0,
+    val catatanCount: Int = 0,
+    val pushedCount: Int = 0,
+    val decryptErrors: Int = 0,
+)
+
+/**
+ * Client Supabase Auth & Delta Sync (`sync_records`) kompatibel penuh dengan desktop & PWA.
+ * Mendukung auto-refresh token saat 400/401/403 JWT expired.
+ */
+class SupabaseClient(private val store: SecureStore) {
+
+    private fun baseUrl(): String = store.supabaseUrl.trimEnd('/')
+
+    private fun request(
+        method: String,
+        path: String,
+        body: String? = null,
+        auth: Boolean = true,
+        retryAuth: Boolean = true,
+        extraHeaders: Map<String, String> = emptyMap()
+    ): Pair<Int, String> {
+        val url = URL("${baseUrl()}$path")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = method
+            connectTimeout = 20_000
+            readTimeout = 25_000
+            setRequestProperty("apikey", store.supabaseKey)
+            setRequestProperty("Content-Type", "application/json")
+            if (auth && store.accessToken.isNotEmpty()) {
+                setRequestProperty("Authorization", "Bearer ${store.accessToken}")
+            }
+            extraHeaders.forEach { (k, v) -> setRequestProperty(k, v) }
+            if (body != null) {
+                doOutput = true
+                outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            }
+        }
+        val code = conn.responseCode
+        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+        val text = stream?.let { BufferedReader(InputStreamReader(it, Charsets.UTF_8)).use { r -> r.readText() } } ?: ""
+        conn.disconnect()
+
+        val low = text.lowercase()
+        val isAuthExpired = code == 401 || (code in listOf(400, 403) &&
+            listOf("unauthorized", "accessdenied", "jwt", "exp", "expired").any { it in low })
+        if (isAuthExpired && auth && retryAuth && !path.contains("/auth/v1/token") && store.refreshToken.isNotEmpty()) {
+            if (refreshSessionBlocking()) {
+                return request(method, path, body, auth = true, retryAuth = false, extraHeaders = extraHeaders)
+            }
+        }
+        return code to text
+    }
+
+    private fun applyAuthJson(text: String, fallbackEmail: String = ""): Boolean {
+        val obj = JSONObject(text)
+        val token = obj.optString("access_token", "")
+        if (token.isEmpty()) return false
+        store.accessToken = token
+        store.refreshToken = obj.optString("refresh_token", store.refreshToken)
+        val user = obj.optJSONObject("user")
+        if (user != null) {
+            store.userId = user.optString("id", store.userId)
+            store.userEmail = user.optString("email", fallbackEmail.ifEmpty { store.userEmail })
+        } else if (fallbackEmail.isNotEmpty()) {
+            store.userEmail = fallbackEmail
+        }
+        return true
+    }
+
+    private fun refreshSessionBlocking(): Boolean {
+        return try {
+            val payload = JSONObject().put("refresh_token", store.refreshToken).toString()
+            val (code, text) = request("POST", "/auth/v1/token?grant_type=refresh_token", payload, auth = false, retryAuth = false)
+            code in 200..299 && applyAuthJson(text)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    suspend fun signIn(email: String, password: String): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val payload = JSONObject().put("email", email.trim()).put("password", password).toString()
+            val (code, text) = request("POST", "/auth/v1/token?grant_type=password", payload, auth = false)
+            if (code in 200..299 && applyAuthJson(text, email.trim())) {
+                Result.success(store.userEmail)
+            } else {
+                Result.failure(RuntimeException("Login gagal (HTTP $code): $text"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun runFullSync(repo: LocalRepository, passphrase: String): Result<SyncSummary> = withContext(Dispatchers.IO) {
+        if (!store.isSignedIn()) return@withContext Result.failure(RuntimeException("Belum login."))
+        try {
+            var errors = 0
+            var totalPushed = 0
+            val counts = mutableMapOf("planer" to 0, "keuangan" to 0, "catatan" to 0)
+            for (mod in listOf("planer", "keuangan", "catatan")) {
+                // 1. Push dirty local edits in batches of 100
+                val dirty = repo.dirtyFor(mod)
+                for (chunk in dirty.chunked(100)) {
+                    val payloadArr = JSONArray()
+                    chunk.forEach { rec ->
+                        val row = JSONObject()
+                            .put("user_id", store.userId)
+                            .put("module_key", rec.moduleKey)
+                            .put("table_name", rec.tableName)
+                            .put("sync_id", rec.syncId)
+                            .put("updated_at", rec.updatedAt)
+                            .put("deleted_at", rec.deletedAt ?: JSONObject.NULL)
+                        if (store.encryptRecords && passphrase.isNotEmpty()) {
+                            row.put("payload_json", JSONObject.NULL)
+                            row.put("payload_enc", TwEncCrypto.encryptJsonToBase64(rec.data.toString(), passphrase))
+                        } else {
+                            row.put("payload_json", rec.data)
+                            row.put("payload_enc", JSONObject.NULL)
+                        }
+                        payloadArr.put(row)
+                    }
+                    val (pCode, pText) = request(
+                        "POST",
+                        "/rest/v1/sync_records",
+                        payloadArr.toString(),
+                        extraHeaders = mapOf("Prefer" to "resolution=merge-duplicates,return=minimal")
+                    )
+                    if (pCode !in 200..299) {
+                        return@withContext Result.failure(RuntimeException("Push $mod gagal (HTTP $pCode): $pText"))
+                    }
+                    chunk.forEach { repo.markClean(it.moduleKey, it.tableName, it.syncId) }
+                    totalPushed += chunk.size
+                }
+
+                // 2. Pull remote records & decrypt into local repository
+                val uid = URLEncoder.encode("eq.${store.userId}", "UTF-8")
+                val mk = URLEncoder.encode("eq.$mod", "UTF-8")
+                val (code, text) = request("GET", "/rest/v1/sync_records?user_id=$uid&module_key=$mk&order=updated_at.asc")
+                if (code !in 200..299) {
+                    return@withContext Result.failure(RuntimeException("Gagal tarik $mod (HTTP $code): $text"))
+                }
+                val arr = JSONArray(text)
+                var okCount = 0
+                for (i in 0 until arr.length()) {
+                    val rec = arr.getJSONObject(i)
+                    val table = rec.optString("table_name", "")
+                    val sid = rec.optString("sync_id", "")
+                    val updatedAt = rec.optString("updated_at", "")
+                    val del = rec.optString("deleted_at", "").ifEmpty { null }
+                    val enc = rec.optString("payload_enc", "")
+                    val decoded: JSONObject? = if (enc.isNotEmpty() && enc != "null") {
+                        try {
+                            JSONObject(TwEncCrypto.decryptJsonFromBase64(enc, passphrase))
+                        } catch (_: Exception) {
+                            errors += 1
+                            null
+                        }
+                    } else {
+                        rec.optJSONObject("payload_json")
+                    }
+                    if (decoded != null && table.isNotEmpty() && sid.isNotEmpty()) {
+                        repo.upsert(
+                            LocalRecord(mod, table, sid, decoded, updatedAt, isDirty = false, deletedAt = del),
+                            persist = false
+                        )
+                        okCount += 1
+                    }
+                }
+                counts[mod] = okCount
+            }
+            repo.save()
+            Result.success(
+                SyncSummary(
+                    planerCount = counts["planer"] ?: 0,
+                    keuanganCount = counts["keuangan"] ?: 0,
+                    catatanCount = counts["catatan"] ?: 0,
+                    pushedCount = totalPushed,
+                    decryptErrors = errors,
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun pullSummary(passphrase: String): Result<SyncSummary> = withContext(Dispatchers.IO) {
+        if (!store.isSignedIn()) return@withContext Result.failure(RuntimeException("Belum login."))
+        try {
+            var errors = 0
+            val counts = mutableMapOf("planer" to 0, "keuangan" to 0, "catatan" to 0)
+            for (mod in listOf("planer", "keuangan", "catatan")) {
+                val uid = URLEncoder.encode("eq.${store.userId}", "UTF-8")
+                val mk = URLEncoder.encode("eq.$mod", "UTF-8")
+                val (code, text) = request("GET", "/rest/v1/sync_records?user_id=$uid&module_key=$mk&order=updated_at.asc")
+                if (code !in 200..299) {
+                    return@withContext Result.failure(RuntimeException("Gagal tarik $mod (HTTP $code): $text"))
+                }
+                val arr = JSONArray(text)
+                var okCount = 0
+                for (i in 0 until arr.length()) {
+                    val rec = arr.getJSONObject(i)
+                    val enc = rec.optString("payload_enc", "")
+                    if (enc.isNotEmpty() && enc != "null") {
+                        try {
+                            TwEncCrypto.decryptJsonFromBase64(enc, passphrase)
+                            okCount += 1
+                        } catch (_: Exception) {
+                            errors += 1
+                        }
+                    } else {
+                        okCount += 1
+                    }
+                }
+                counts[mod] = okCount
+            }
+            Result.success(
+                SyncSummary(
+                    planerCount = counts["planer"] ?: 0,
+                    keuanganCount = counts["keuangan"] ?: 0,
+                    catatanCount = counts["catatan"] ?: 0,
+                    decryptErrors = errors,
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+}

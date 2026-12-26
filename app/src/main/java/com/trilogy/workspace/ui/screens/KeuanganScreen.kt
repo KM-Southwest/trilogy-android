@@ -1,0 +1,870 @@
+package com.trilogy.workspace.ui.screens
+
+import android.content.Intent
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.trilogy.workspace.data.LocalRepository
+import com.trilogy.workspace.ui.theme.TrilogyColors
+import org.json.JSONObject
+import java.text.NumberFormat
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import java.util.UUID
+import kotlin.math.abs
+
+private fun formatIdr(amount: Double): String {
+    val nf = NumberFormat.getNumberInstance(Locale("id", "ID")).apply { maximumFractionDigits = 0 }
+    return "${if (amount < 0) "-" else ""}Rp ${nf.format(abs(amount))}"
+}
+
+/**
+ * Rise with Purpose (Keuangan) — 5 tab Native Compose identik dengan desktop PC.
+ */
+@Composable
+fun KeuanganScreen(
+    repo: LocalRepository,
+    revision: Int,
+    onDataChanged: (String) -> Unit
+) {
+    var activeTab by remember { mutableIntStateOf(0) }
+    val tabs = listOf("Catat Transaksi", "Komitmen Finansial", "Perencanaan & Budgeting", "Summary Interaktif", "Arsip Audit")
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column {
+            Text("RISE WITH PURPOSE", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = TrilogyColors.TextPrimary)
+            Text("Manajemen Keuangan Pribadi Terarah", fontSize = 11.sp, color = TrilogyColors.TextMuted)
+        }
+
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            tabs.forEachIndexed { idx, label ->
+                FilterChip(
+                    selected = activeTab == idx,
+                    onClick = { activeTab = idx },
+                    label = { Text(label, fontSize = 12.sp) }
+                )
+            }
+        }
+
+        when (activeTab) {
+            0 -> EntryTab(repo, revision, onDataChanged)
+            1 -> CommitmentsTab(repo, revision, onDataChanged)
+            2 -> PlanningTab(repo, revision, onDataChanged)
+            3 -> SummaryTab(repo, revision)
+            else -> AuditTab(repo, revision, onDataChanged)
+        }
+    }
+}
+
+@Composable
+private fun EntryTab(repo: LocalRepository, revision: Int, onDataChanged: (String) -> Unit) {
+    var txMode by remember { mutableStateOf("expense") } // income | expense | transfer
+    var amount by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf("") }
+    var account by remember { mutableStateOf("") }
+    var targetAccount by remember { mutableStateOf("") }
+    var party by remember { mutableStateOf("") }
+    var notes by remember { mutableStateOf("") }
+    var isFromDebt by remember { mutableStateOf(false) }
+    var isReceivablePayment by remember { mutableStateOf(false) }
+    var isPlannedIncome by remember { mutableStateOf(false) }
+
+    val templates = remember(revision) { repo.list("keuangan", "tx_templates") }
+
+    val txs = remember(revision) {
+        repo.list("keuangan", "transactions")
+            .sortedByDescending { it.data.optString("occurred_at", it.updatedAt) }
+    }
+    val accounts = remember(revision) { repo.list("keuangan", "accounts").map { it.data } }
+
+    // Compute live balances per account
+    val balances = remember(revision) {
+        val byId = mutableMapOf<Int, String>()
+        val map = linkedMapOf<String, Double>()
+        accounts.forEach { a ->
+            val name = a.optString("name", "")
+            byId[a.optInt("id", -1)] = name
+            map[name] = a.optDouble("initial_balance", 0.0)
+        }
+        txs.forEach { rec ->
+            val d = rec.data
+            val amt = d.optDouble("amount_idr", d.optDouble("amount", 0.0))
+            val src = d.optString("account_name", "").ifEmpty { byId[d.optInt("account_id", -1)] ?: "Belum Ditentukan" }
+            val dst = d.optString("target_account_name", "").ifEmpty { byId[d.optInt("target_account_id", -1)] ?: "" }
+            map[src] = (map[src] ?: 0.0) + when (d.optString("tx_type")) {
+                "income" -> amt
+                "expense" -> -amt
+                "transfer" -> -amt
+                else -> 0.0
+            }
+            if (d.optString("tx_type") == "transfer" && dst.isNotEmpty()) {
+                map[dst] = (map[dst] ?: 0.0) + amt
+            }
+        }
+        map
+    }
+    val totalBalance = balances.values.sum()
+
+    Row(
+        modifier = Modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        listOf("income" to "+ Pemasukan", "expense" to "− Pengeluaran", "transfer" to "⇄ Transfer Antar Akun").forEach { (k, lbl) ->
+            FilterChip(selected = txMode == k, onClick = { txMode = k }, label = { Text(lbl, fontSize = 11.sp) })
+        }
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
+        border = BorderStroke(1.dp, TrilogyColors.Accent.copy(alpha = 0.45f)),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val modeLbl = when (txMode) {
+                "income" -> "Pemasukan"
+                "transfer" -> "Transfer"
+                else -> "Pengeluaran"
+            }
+            Text("Catat $modeLbl Baru", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            OutlinedTextField(
+                value = amount,
+                onValueChange = { amount = it },
+                label = { Text("Nominal (Rp) *") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true
+            )
+            if (txMode != "transfer") {
+                OutlinedTextField(
+                    value = category,
+                    onValueChange = { category = it },
+                    label = { Text("Kategori") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
+                )
+            }
+            OutlinedTextField(
+                value = account,
+                onValueChange = { account = it },
+                label = { Text(if (txMode == "transfer") "Akun Asal" else "Akun Simpanan") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true
+            )
+            if (txMode == "transfer") {
+                OutlinedTextField(
+                    value = targetAccount,
+                    onValueChange = { targetAccount = it },
+                    label = { Text("Akun Tujuan") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
+                )
+            }
+            OutlinedTextField(
+                value = party,
+                onValueChange = { party = it },
+                label = { Text(if (txMode == "income") "Sumber" else "Pihak / Toko") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true
+            )
+            OutlinedTextField(
+                value = notes,
+                onValueChange = { notes = it },
+                label = { Text("Keterangan") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true
+            )
+            if (txMode == "income") {
+                Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = isFromDebt, onCheckedChange = { isFromDebt = it })
+                        Text("Pemasukan ini berasal Dari Utang (auto buat di tab Utang)", fontSize = 11.sp, color = TrilogyColors.TextMuted)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = isReceivablePayment, onCheckedChange = { isReceivablePayment = it })
+                        Text("Pemasukan ini Pelunasan / Terima Piutang", fontSize = 11.sp, color = TrilogyColors.TextMuted)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = isPlannedIncome, onCheckedChange = { isPlannedIncome = it })
+                        Text("Melunasi Jadwal Pendapatan Tidak Tetap", fontSize = 11.sp, color = TrilogyColors.TextMuted)
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(onClick = {
+                    amount = ""; category = ""; account = ""; targetAccount = ""; party = ""; notes = ""
+                    isFromDebt = false; isReceivablePayment = false; isPlannedIncome = false
+                }) { Text("Reset Form", fontSize = 11.sp) }
+                OutlinedButton(onClick = {
+                    val valNum = amount.replace(".", "").replace(",", ".").toDoubleOrNull() ?: 0.0
+                    val tplName = notes.trim().ifEmpty { category.trim().ifEmpty { "$modeLbl Cepat" } }
+                    val tid = "tpl-${UUID.randomUUID().toString().take(8)}"
+                    val tObj = JSONObject()
+                        .put("name", tplName)
+                        .put("tx_type", txMode)
+                        .put("amount", valNum)
+                        .put("category_name", category.trim())
+                        .put("account_name", account.trim())
+                        .put("target_account_name", targetAccount.trim())
+                        .put("counterparty", party.trim())
+                        .put("notes", notes.trim())
+                    repo.upsertLocalEdit("keuangan", "tx_templates", tid, tObj)
+                    onDataChanged("Template '$tplName' disimpan!")
+                }) { Text("★ Template", fontSize = 11.sp) }
+                Button(
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                    onClick = {
+                        val valNum = amount.replace(".", "").replace(",", ".").toDoubleOrNull() ?: 0.0
+                        if (valNum <= 0.0) {
+                            onDataChanged("Nominal wajib lebih dari 0.")
+                            return@Button
+                        }
+                        val nowStr = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
+                        val sid = "tx-a-${UUID.randomUUID().toString().take(12)}"
+                        val obj = JSONObject()
+                            .put("tx_type", txMode)
+                            .put("amount", valNum)
+                            .put("currency", "Rp")
+                            .put("amount_idr", valNum)
+                            .put("category_name", category.trim())
+                            .put("account_name", account.trim().ifEmpty { "Belum Ditentukan" })
+                            .put("target_account_name", targetAccount.trim())
+                            .put("counterparty", party.trim())
+                            .put("item_name", notes.trim().ifEmpty { party.trim().ifEmpty { modeLbl } })
+                            .put("notes", notes.trim())
+                            .put("is_from_debt", if (isFromDebt) 1 else 0)
+                            .put("is_receivable_payment", if (isReceivablePayment) 1 else 0)
+                            .put("is_planned_income", if (isPlannedIncome) 1 else 0)
+                            .put("occurred_at", nowStr)
+                            .put("created_at", nowStr)
+                        repo.upsertLocalEdit("keuangan", "transactions", sid, obj)
+                        if (txMode == "income" && isFromDebt) {
+                            val did = "debt-a-${UUID.randomUUID().toString().take(10)}"
+                            val dObj = JSONObject()
+                                .put("source_name", party.trim().ifEmpty { notes.trim().ifEmpty { "Utang Baru" } })
+                                .put("principal_amount", valNum)
+                                .put("installment_amount", valNum)
+                                .put("status", "Aktif")
+                                .put("created_at", nowStr)
+                            repo.upsertLocalEdit("keuangan", "debts", did, dObj)
+                        }
+                        amount = ""; notes = ""; isFromDebt = false; isReceivablePayment = false; isPlannedIncome = false
+                        onDataChanged("$modeLbl ${formatIdr(valNum)} disimpan lokal! Tekan Sync untuk kirim.")
+                    }
+                ) { Text("Simpan", fontSize = 12.sp) }
+            }
+        }
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Saldo Akun Simpanan (Rp)", fontWeight = FontWeight.Bold, color = TrilogyColors.Secondary)
+            balances.forEach { (name, bal) ->
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(name, fontSize = 13.sp, color = TrilogyColors.TextMuted)
+                    Text(formatIdr(bal), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (bal < 0) TrilogyColors.Danger else TrilogyColors.TextPrimary)
+                }
+            }
+            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Total Saldo", fontWeight = FontWeight.Bold)
+                Text(formatIdr(totalBalance), fontWeight = FontWeight.Bold, color = TrilogyColors.Secondary)
+            }
+            Spacer(Modifier.height(6.dp))
+            Text("5 Transaksi Terakhir", fontWeight = FontWeight.Bold, color = TrilogyColors.Secondary, fontSize = 13.sp)
+            txs.take(5).forEach { rec ->
+                val d = rec.data
+                val type = d.optString("tx_type")
+                val amt = d.optDouble("amount_idr", d.optDouble("amount", 0.0))
+                val col = if (type == "income") TrilogyColors.Ok else if (type == "transfer") TrilogyColors.Secondary else TrilogyColors.Danger
+                val prefix = if (type == "income") "+" else if (type == "transfer") "↔ " else "− "
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(
+                        d.optString("item_name", d.optString("counterparty", type)),
+                        fontSize = 12.sp,
+                        color = TrilogyColors.TextPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text("$prefix${formatIdr(amt)}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = col)
+                }
+            }
+        }
+    }
+
+    // Template Transaksi Cepat (mirroring PC right-bottom panel)
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("⚡ Template Transaksi Cepat (${templates.size})", fontWeight = FontWeight.Bold, color = TrilogyColors.Secondary, fontSize = 13.sp)
+            if (templates.isEmpty()) {
+                Text(
+                    "Belum ada template — isi form di atas lalu klik '★ Template'.",
+                    fontSize = 11.sp,
+                    color = TrilogyColors.TextMuted
+                )
+            } else {
+                templates.forEach { tpl ->
+                    val d = tpl.data
+                    val amt = d.optDouble("amount", 0.0)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(d.optString("name", "Template"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TrilogyColors.TextPrimary)
+                            Text("${d.optString("account_name", "-")} · ${formatIdr(amt)}", fontSize = 10.sp, color = TrilogyColors.TextMuted)
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedButton(onClick = {
+                                txMode = d.optString("tx_type", "expense")
+                                amount = if (amt > 0) amt.toLong().toString() else ""
+                                category = d.optString("category_name", "")
+                                account = d.optString("account_name", "")
+                                targetAccount = d.optString("target_account_name", "")
+                                party = d.optString("counterparty", "")
+                                notes = d.optString("notes", "")
+                            }) { Text("Isi Form", fontSize = 10.sp) }
+                            Button(
+                                enabled = amt > 0.0,
+                                colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                                onClick = {
+                                    val nowStr = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
+                                    val sid = "tx-a-${UUID.randomUUID().toString().take(12)}"
+                                    val txType = d.optString("tx_type", "expense")
+                                    val obj = JSONObject()
+                                        .put("tx_type", txType)
+                                        .put("amount", amt)
+                                        .put("currency", "Rp")
+                                        .put("amount_idr", amt)
+                                        .put("category_name", d.optString("category_name", ""))
+                                        .put("account_name", d.optString("account_name", "Belum Ditentukan").ifEmpty { "Belum Ditentukan" })
+                                        .put("target_account_name", d.optString("target_account_name", ""))
+                                        .put("counterparty", d.optString("counterparty", ""))
+                                        .put("item_name", d.optString("name", txType))
+                                        .put("notes", d.optString("notes", ""))
+                                        .put("occurred_at", nowStr)
+                                        .put("created_at", nowStr)
+                                    repo.upsertLocalEdit("keuangan", "transactions", sid, obj)
+                                    onDataChanged("⚡ '${d.optString("name")}' dicatat langsung!")
+                                }
+                            ) { Text("Catat", fontSize = 10.sp) }
+                            OutlinedButton(onClick = {
+                                repo.softDelete("keuangan", "tx_templates", tpl.syncId)
+                                onDataChanged("Template dihapus.")
+                            }) { Text("×", fontSize = 10.sp, color = TrilogyColors.Danger) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CommitmentsTab(repo: LocalRepository, revision: Int, onDataChanged: (String) -> Unit) {
+    val debts = remember(revision) { repo.list("keuangan", "debts") }
+    val recvs = remember(revision) { repo.list("keuangan", "receivables") }
+    var debtName by remember { mutableStateOf("") }
+    var debtAmt by remember { mutableStateOf("") }
+    var recvName by remember { mutableStateOf("") }
+    var recvAmt by remember { mutableStateOf("") }
+
+    Card(colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Hutang (${debts.size})", fontWeight = FontWeight.Bold, color = TrilogyColors.Secondary)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(value = debtName, onValueChange = { debtName = it }, label = { Text("Sumber hutang") }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(value = debtAmt, onValueChange = { debtAmt = it }, label = { Text("Nominal") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(0.7f))
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                    onClick = {
+                        val amt = debtAmt.replace(".", "").replace(",", ".").toDoubleOrNull() ?: 0.0
+                        if (debtName.isNotBlank() && amt > 0.0) {
+                            val nowStr = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
+                            val sid = "debt-a-${UUID.randomUUID().toString().take(10)}"
+                            repo.upsertLocalEdit(
+                                "keuangan", "debts", sid,
+                                JSONObject().put("source_name", debtName.trim()).put("principal_amount", amt).put("installment_amount", amt).put("status", "Aktif").put("created_at", nowStr)
+                            )
+                            debtName = ""; debtAmt = ""
+                            onDataChanged("Hutang baru ditambahkan.")
+                        }
+                    }
+                ) { Text("+", fontSize = 14.sp) }
+            }
+            debts.forEach { r ->
+                val d = r.data
+                val isLunas = d.optString("status", "Aktif") == "Lunas"
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(d.optString("source_name", "-"), fontWeight = FontWeight.SemiBold)
+                        Text("Cicilan ${formatIdr(d.optDouble("installment_amount", 0.0))}", fontSize = 11.sp, color = TrilogyColors.TextMuted)
+                    }
+                    OutlinedButton(onClick = {
+                        val next = JSONObject(d.toString()).put("status", if (isLunas) "Aktif" else "Lunas")
+                        repo.upsertLocalEdit("keuangan", "debts", r.syncId, next)
+                        onDataChanged("Status hutang diperbarui.")
+                    }) {
+                        Text(if (isLunas) "Lunas ✓" else "Tandai Lunas", fontSize = 10.sp, color = if (isLunas) TrilogyColors.Ok else TrilogyColors.Warn)
+                    }
+                }
+            }
+        }
+    }
+    Card(colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Piutang (${recvs.size})", fontWeight = FontWeight.Bold, color = TrilogyColors.Secondary)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(value = recvName, onValueChange = { recvName = it }, label = { Text("Nama peminjam") }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(value = recvAmt, onValueChange = { recvAmt = it }, label = { Text("Nominal") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(0.7f))
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                    onClick = {
+                        val amt = recvAmt.replace(".", "").replace(",", ".").toDoubleOrNull() ?: 0.0
+                        if (recvName.isNotBlank() && amt > 0.0) {
+                            val nowStr = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
+                            val sid = "recv-a-${UUID.randomUUID().toString().take(10)}"
+                            repo.upsertLocalEdit(
+                                "keuangan", "receivables", sid,
+                                JSONObject().put("borrower_name", recvName.trim()).put("principal_amount", amt).put("status", "Aktif").put("created_at", nowStr)
+                            )
+                            recvName = ""; recvAmt = ""
+                            onDataChanged("Piutang baru ditambahkan.")
+                        }
+                    }
+                ) { Text("+", fontSize = 14.sp) }
+            }
+            if (recvs.isEmpty()) Text("Belum ada piutang tersinkron.", fontSize = 12.sp, color = TrilogyColors.TextMuted)
+            recvs.forEach { r ->
+                val d = r.data
+                val isLunas = d.optString("status", "Aktif") == "Lunas"
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(d.optString("borrower_name", "-"), fontWeight = FontWeight.SemiBold)
+                        Text(formatIdr(d.optDouble("principal_amount", 0.0)), fontSize = 11.sp, color = TrilogyColors.TextMuted)
+                    }
+                    OutlinedButton(onClick = {
+                        val next = JSONObject(d.toString()).put("status", if (isLunas) "Aktif" else "Lunas")
+                        repo.upsertLocalEdit("keuangan", "receivables", r.syncId, next)
+                        onDataChanged("Status piutang diperbarui.")
+                    }) {
+                        Text(if (isLunas) "Lunas ✓" else "Tandai Lunas", fontSize = 10.sp, color = if (isLunas) TrilogyColors.Ok else TrilogyColors.Warn)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlanningTab(repo: LocalRepository, revision: Int, onDataChanged: (String) -> Unit) {
+    val goals = remember(revision) { repo.list("keuangan", "savings_goals") }
+    val planned = remember(revision) { repo.list("keuangan", "planned_incomes") }
+    val recurring = remember(revision) { repo.list("keuangan", "recurring_rules") }
+    var gName by remember { mutableStateOf("") }
+    var gTarget by remember { mutableStateOf("") }
+    var pTitle by remember { mutableStateOf("") }
+    var pAmt by remember { mutableStateOf("") }
+    var rName by remember { mutableStateOf("") }
+    var rAmt by remember { mutableStateOf("") }
+
+    Card(colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Target Tabungan (${goals.size})", fontWeight = FontWeight.Bold, color = TrilogyColors.Secondary)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(value = gName, onValueChange = { gName = it }, label = { Text("Nama target") }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(value = gTarget, onValueChange = { gTarget = it }, label = { Text("Target Rp") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(0.7f))
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                    onClick = {
+                        val tgt = gTarget.replace(".", "").replace(",", ".").toDoubleOrNull() ?: 0.0
+                        if (gName.isNotBlank() && tgt > 0.0) {
+                            val nowStr = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
+                            val sid = "goal-a-${UUID.randomUUID().toString().take(10)}"
+                            repo.upsertLocalEdit("keuangan", "savings_goals", sid, JSONObject().put("name", gName.trim()).put("target_amount", tgt).put("current_saved", 0.0).put("created_at", nowStr))
+                            gName = ""; gTarget = ""
+                            onDataChanged("Target tabungan ditambahkan.")
+                        }
+                    }
+                ) { Text("+", fontSize = 14.sp) }
+            }
+            goals.forEach { r ->
+                val d = r.data
+                val cur = d.optDouble("current_saved", 0.0)
+                val tgt = d.optDouble("target_amount", 1.0).coerceAtLeast(1.0)
+                val pct = (cur / tgt).toFloat().coerceIn(0f, 1f)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(d.optString("name", "-"), fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        Text("${(pct * 100).toInt()}%", fontSize = 11.sp, color = TrilogyColors.Secondary)
+                        Spacer(Modifier.padding(start = 6.dp))
+                        OutlinedButton(onClick = {
+                            val next = JSONObject(d.toString()).put("current_saved", cur + 50_000.0)
+                            repo.upsertLocalEdit("keuangan", "savings_goals", r.syncId, next)
+                            onDataChanged("+Rp 50.000 ditambahkan ke '${d.optString("name")}'!")
+                        }) { Text("+50rb", fontSize = 10.sp) }
+                    }
+                    LinearProgressIndicator(progress = { pct }, modifier = Modifier.fillMaxWidth(), color = TrilogyColors.AccentBright)
+                    Text("${formatIdr(cur)} / ${formatIdr(tgt)}", fontSize = 11.sp, color = TrilogyColors.TextMuted)
+                }
+            }
+        }
+    }
+    Card(colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Jadwal Pemasukan (${planned.size})", fontWeight = FontWeight.Bold, color = TrilogyColors.Secondary)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(value = pTitle, onValueChange = { pTitle = it }, label = { Text("Judul jadwal") }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(value = pAmt, onValueChange = { pAmt = it }, label = { Text("Nominal") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(0.7f))
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                    onClick = {
+                        val amt = pAmt.replace(".", "").replace(",", ".").toDoubleOrNull() ?: 0.0
+                        if (pTitle.isNotBlank() && amt > 0.0) {
+                            val nowStr = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
+                            val sid = "pin-a-${UUID.randomUUID().toString().take(10)}"
+                            repo.upsertLocalEdit("keuangan", "planned_incomes", sid, JSONObject().put("title", pTitle.trim()).put("amount", amt).put("created_at", nowStr))
+                            pTitle = ""; pAmt = ""
+                            onDataChanged("Jadwal pemasukan ditambahkan.")
+                        }
+                    }
+                ) { Text("+", fontSize = 14.sp) }
+            }
+            if (planned.isEmpty()) Text("Belum ada jadwal pemasukan.", fontSize = 12.sp, color = TrilogyColors.TextMuted)
+            planned.forEach { r ->
+                val d = r.data
+                val amt = d.optDouble("amount", 0.0)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(d.optString("title", "-"), fontWeight = FontWeight.SemiBold)
+                        Text(formatIdr(amt), color = TrilogyColors.Ok, fontSize = 11.sp)
+                    }
+                    OutlinedButton(onClick = {
+                        val nowStr = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
+                        val sid = "tx-a-${UUID.randomUUID().toString().take(12)}"
+                        repo.upsertLocalEdit("keuangan", "transactions", sid, JSONObject().put("tx_type", "income").put("amount", amt).put("amount_idr", amt).put("currency", "Rp").put("item_name", d.optString("title", "Pemasukan")).put("account_name", "Belum Ditentukan").put("occurred_at", nowStr).put("created_at", nowStr))
+                        repo.softDelete("keuangan", "planned_incomes", r.syncId)
+                        onDataChanged("Jadwal '${d.optString("title")}' dicatat sebagai pemasukan!")
+                    }) { Text("Terima", fontSize = 10.sp) }
+                }
+            }
+        }
+    }
+    Card(colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("🔁 Jadwal Transaksi Berulang (${recurring.size})", fontWeight = FontWeight.Bold, color = TrilogyColors.Secondary)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(value = rName, onValueChange = { rName = it }, label = { Text("Nama rutin") }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(value = rAmt, onValueChange = { rAmt = it }, label = { Text("Nominal") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(0.7f))
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                    onClick = {
+                        val amt = rAmt.replace(".", "").replace(",", ".").toDoubleOrNull() ?: 0.0
+                        if (rName.isNotBlank() && amt > 0.0) {
+                            val sid = "rec-${UUID.randomUUID().toString().take(10)}"
+                            repo.upsertLocalEdit("keuangan", "recurring_rules", sid, JSONObject().put("name", rName.trim()).put("tx_type", "expense").put("amount", amt).put("interval", "Bulanan"))
+                            rName = ""; rAmt = ""
+                            onDataChanged("Jadwal rutin ditambahkan.")
+                        }
+                    }
+                ) { Text("+", fontSize = 14.sp) }
+            }
+            recurring.forEach { r ->
+                val d = r.data
+                val amt = d.optDouble("amount", 0.0)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(d.optString("name", "-"), fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                        Text("${d.optString("interval", "Bulanan")} · ${formatIdr(amt)}", fontSize = 10.sp, color = TrilogyColors.TextMuted)
+                    }
+                    OutlinedButton(onClick = {
+                        val nowStr = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
+                        val sid = "tx-a-${UUID.randomUUID().toString().take(12)}"
+                        repo.upsertLocalEdit("keuangan", "transactions", sid, JSONObject().put("tx_type", d.optString("tx_type", "expense")).put("amount", amt).put("amount_idr", amt).put("currency", "Rp").put("item_name", d.optString("name", "Rutin")).put("account_name", "Belum Ditentukan").put("occurred_at", nowStr).put("created_at", nowStr))
+                        onDataChanged("Transaksi rutin '${d.optString("name")}' dicatat!")
+                    }) { Text("Jalankan", fontSize = 10.sp) }
+                    Spacer(Modifier.padding(start = 4.dp))
+                    OutlinedButton(onClick = {
+                        repo.softDelete("keuangan", "recurring_rules", r.syncId)
+                        onDataChanged("Jadwal rutin dihapus.")
+                    }) { Text("×", fontSize = 10.sp, color = TrilogyColors.Danger) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SummaryTab(repo: LocalRepository, revision: Int) {
+    var selectedMonth by remember { mutableStateOf("Semua") }
+    val allTxs = remember(revision) { repo.list("keuangan", "transactions") }
+    val months = remember(allTxs) {
+        listOf("Semua") + allTxs.map { it.data.optString("occurred_at", it.updatedAt).take(7) }
+            .filter { it.length == 7 && it[4] == '-' }
+            .distinct()
+            .sortedDescending()
+            .take(12)
+    }
+    val txs = remember(allTxs, selectedMonth) {
+        if (selectedMonth == "Semua") allTxs
+        else allTxs.filter { it.data.optString("occurred_at", it.updatedAt).startsWith(selectedMonth) }
+    }
+    val income = txs.filter { it.data.optString("tx_type") == "income" }.sumOf { it.data.optDouble("amount_idr", it.data.optDouble("amount", 0.0)) }
+    val expense = txs.filter { it.data.optString("tx_type") == "expense" }.sumOf { it.data.optDouble("amount_idr", it.data.optDouble("amount", 0.0)) }
+    val total = (income + expense).coerceAtLeast(1.0)
+    val inSweep = ((income / total) * 360f).toFloat()
+
+    // Group last 6 months for Income vs Expense bar chart
+    val monthly = remember(allTxs) {
+        val map = sortedMapOf<String, Pair<Double, Double>>()
+        allTxs.forEach { rec ->
+            val d = rec.data
+            val ym = d.optString("occurred_at", rec.updatedAt).take(7)
+            if (ym.length == 7 && ym[4] == '-') {
+                val (oldIn, oldEx) = map[ym] ?: (0.0 to 0.0)
+                val amt = d.optDouble("amount_idr", d.optDouble("amount", 0.0))
+                val t = d.optString("tx_type", "")
+                if (t == "income") map[ym] = (oldIn + amt) to oldEx
+                else if (t == "expense") map[ym] = oldIn to (oldEx + amt)
+            }
+        }
+        map.entries.toList().takeLast(6)
+    }
+
+    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        months.forEach { m ->
+            FilterChip(selected = selectedMonth == m, onClick = { selectedMonth = m }, label = { Text(m, fontSize = 10.sp) })
+        }
+    }
+
+    Card(colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Ringkasan Pemasukan vs Pengeluaran ($selectedMonth)", fontWeight = FontWeight.Bold, color = TrilogyColors.Secondary)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                Canvas(modifier = Modifier.size(96.dp)) {
+                    drawArc(color = TrilogyColors.Danger, startAngle = -90f, sweepAngle = 360f, useCenter = false, style = Stroke(width = 16f, cap = StrokeCap.Round))
+                    drawArc(color = TrilogyColors.Ok, startAngle = -90f, sweepAngle = inSweep, useCenter = false, style = Stroke(width = 16f, cap = StrokeCap.Round))
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Pemasukan: ${formatIdr(income)}", color = TrilogyColors.Ok, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    Text("Pengeluaran: ${formatIdr(expense)}", color = TrilogyColors.Danger, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    Text("Arus Bersih: ${formatIdr(income - expense)}", color = TrilogyColors.Secondary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                }
+            }
+            val context = LocalContext.current
+            OutlinedButton(
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    val sb = StringBuilder("Tanggal,Tipe,Akun,Item,Nominal\n")
+                    txs.forEach { r ->
+                        val d = r.data
+                        val dt = d.optString("occurred_at", r.updatedAt).take(16)
+                        val ty = d.optString("tx_type", "")
+                        val acc = d.optString("account_name", "").replace(",", " ")
+                        val item = d.optString("item_name", "").replace(",", " ")
+                        val amt = d.optDouble("amount_idr", d.optDouble("amount", 0.0)).toLong()
+                        sb.append("$dt,$ty,$acc,$item,$amt\n")
+                    }
+                    val share = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/csv"
+                        putExtra(Intent.EXTRA_SUBJECT, "Trilogy Keuangan CSV")
+                        putExtra(Intent.EXTRA_TEXT, sb.toString())
+                    }
+                    context.startActivity(Intent.createChooser(share, "Ekspor CSV Transaksi"))
+                }
+            ) { Text("↓ Ekspor CSV (${txs.size} transaksi)", fontSize = 12.sp) }
+        }
+    }
+
+    if (monthly.isNotEmpty()) {
+        val maxVal = monthly.maxOf { maxOf(it.value.first, it.value.second) }.coerceAtLeast(1.0)
+        Card(colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Grafik Bulanan (Masuk vs Keluar)", fontWeight = FontWeight.Bold, color = TrilogyColors.Secondary)
+                Canvas(modifier = Modifier.fillMaxWidth().height(130.dp)) {
+                    val slotW = size.width / monthly.size
+                    val barW = (slotW * 0.28f).coerceAtMost(28f)
+                    val bottom = size.height - 4f
+                    monthly.forEachIndexed { idx, entry ->
+                        val cx = slotW * idx + slotW / 2f
+                        val inH = ((entry.value.first / maxVal) * (bottom - 8f)).toFloat().coerceAtLeast(4f)
+                        val exH = ((entry.value.second / maxVal) * (bottom - 8f)).toFloat().coerceAtLeast(4f)
+                        drawRoundRect(
+                            color = TrilogyColors.Ok,
+                            topLeft = Offset(cx - barW - 2f, bottom - inH),
+                            size = Size(barW, inH),
+                            cornerRadius = CornerRadius(4f, 4f)
+                        )
+                        drawRoundRect(
+                            color = TrilogyColors.Danger,
+                            topLeft = Offset(cx + 2f, bottom - exH),
+                            size = Size(barW, exH),
+                            cornerRadius = CornerRadius(4f, 4f)
+                        )
+                    }
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
+                    monthly.forEach { entry ->
+                        Text(entry.key.takeLast(2), fontSize = 10.sp, color = TrilogyColors.TextMuted)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AuditTab(repo: LocalRepository, revision: Int, onDataChanged: (String) -> Unit) {
+    var query by remember { mutableStateOf("") }
+    var selectedMonth by remember { mutableStateOf("Semua") }
+    var editingTx by remember { mutableStateOf<com.trilogy.workspace.data.LocalRecord?>(null) }
+
+    val allTxs = remember(revision) {
+        repo.list("keuangan", "transactions")
+            .sortedByDescending { it.data.optString("occurred_at", it.updatedAt) }
+    }
+    val months = remember(allTxs) {
+        listOf("Semua") + allTxs.map { it.data.optString("occurred_at", it.updatedAt).take(7) }
+            .filter { it.length == 7 && it[4] == '-' }
+            .distinct()
+            .sortedDescending()
+            .take(12)
+    }
+    val txs = remember(allTxs, query, selectedMonth) {
+        val q = query.trim().lowercase()
+        allTxs.filter {
+            val matchMonth = selectedMonth == "Semua" || it.data.optString("occurred_at", it.updatedAt).startsWith(selectedMonth)
+            val matchQuery = q.isEmpty() || "${it.data.optString("item_name")} ${it.data.optString("counterparty")} ${it.data.optString("account_name")}".lowercase().contains(q)
+            matchMonth && matchQuery
+        }
+    }
+
+    OutlinedTextField(value = query, onValueChange = { query = it }, label = { Text("Cari transaksi...") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        months.forEach { m ->
+            FilterChip(selected = selectedMonth == m, onClick = { selectedMonth = m }, label = { Text(m, fontSize = 10.sp) })
+        }
+    }
+    txs.take(100).forEach { rec ->
+        val d = rec.data
+        val type = d.optString("tx_type")
+        val amt = d.optDouble("amount_idr", d.optDouble("amount", 0.0))
+        val col = if (type == "income") TrilogyColors.Ok else if (type == "transfer") TrilogyColors.Secondary else TrilogyColors.Danger
+        Card(
+            colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgCard),
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.fillMaxWidth().clickable { editingTx = rec }
+        ) {
+            Row(modifier = Modifier.padding(12.dp).fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(d.optString("item_name", d.optString("counterparty", type)), fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    Text("${d.optString("account_name", "Belum Ditentukan")} · ${d.optString("occurred_at", "").take(16)}", fontSize = 11.sp, color = TrilogyColors.TextMuted)
+                }
+                Text("${if (type == "income") "+" else "− "}${formatIdr(amt)}", fontWeight = FontWeight.Bold, color = col, fontSize = 13.sp)
+            }
+        }
+    }
+
+    editingTx?.let { rec ->
+        var editItem by remember(rec.syncId) { mutableStateOf(rec.data.optString("item_name", "")) }
+        var editAmt by remember(rec.syncId) { mutableStateOf(rec.data.optDouble("amount_idr", rec.data.optDouble("amount", 0.0)).toLong().toString()) }
+        var editAcc by remember(rec.syncId) { mutableStateOf(rec.data.optString("account_name", "")) }
+        AlertDialog(
+            onDismissRequest = { editingTx = null },
+            containerColor = TrilogyColors.BgSurface,
+            title = { Text("Edit / Hapus Transaksi", color = TrilogyColors.TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = editItem, onValueChange = { editItem = it }, label = { Text("Nama / Item") }, singleLine = true)
+                    OutlinedTextField(value = editAmt, onValueChange = { editAmt = it }, label = { Text("Nominal (Rp)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
+                    OutlinedTextField(value = editAcc, onValueChange = { editAcc = it }, label = { Text("Akun Simpanan") }, singleLine = true)
+                }
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                    onClick = {
+                        val valNum = editAmt.replace(".", "").replace(",", ".").toDoubleOrNull() ?: 0.0
+                        if (valNum > 0.0) {
+                            val next = JSONObject(rec.data.toString())
+                                .put("item_name", editItem.trim())
+                                .put("amount", valNum)
+                                .put("amount_idr", valNum)
+                                .put("account_name", editAcc.trim().ifEmpty { "Belum Ditentukan" })
+                            repo.upsertLocalEdit("keuangan", "transactions", rec.syncId, next)
+                            editingTx = null
+                            onDataChanged("Transaksi diperbarui.")
+                        }
+                    }
+                ) { Text("Simpan") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        repo.softDelete("keuangan", "transactions", rec.syncId)
+                        editingTx = null
+                        onDataChanged("Transaksi dihapus (siap sync).")
+                    }) { Text("Hapus", color = TrilogyColors.Danger) }
+                    TextButton(onClick = { editingTx = null }) { Text("Batal") }
+                }
+            }
+        )
+    }
+}

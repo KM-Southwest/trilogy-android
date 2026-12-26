@@ -1,0 +1,453 @@
+package com.trilogy.workspace.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Book
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.trilogy.workspace.cloud.PinSecurity
+import com.trilogy.workspace.cloud.SecureStore
+import com.trilogy.workspace.cloud.SupabaseClient
+import com.trilogy.workspace.data.LocalRepository
+import com.trilogy.workspace.ui.theme.TrilogyColors
+import com.trilogy.workspace.ui.theme.TrilogyThemes
+import kotlinx.coroutines.launch
+
+/**
+ * Pengaturan Trilogy Workspace (4 Tab) — identik dengan dialog Pengaturan PC `.exe`:
+ * 1. Umum & Mode
+ * 2. Tema
+ * 3. Keamanan & Cloud
+ * 4. Backup & Sistem
+ */
+@Composable
+fun SettingsScreen(
+    store: SecureStore,
+    client: SupabaseClient,
+    repo: LocalRepository,
+    revision: Int,
+    signedIn: Boolean,
+    statusMsg: String,
+    appMode: String,
+    themePreset: String,
+    onModeChanged: (String) -> Unit,
+    onThemeChanged: (String) -> Unit,
+    onAuthChanged: (Boolean, String, String) -> Unit,
+    onSync: () -> Unit,
+) {
+    var activeTab by remember { mutableIntStateOf(0) }
+    val tabs = listOf("Umum & Mode", "Tema", "Keamanan & Cloud", "Backup & Sistem")
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column {
+            Text(
+                "Pengaturan Trilogy Workspace",
+                fontSize = 18.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = TrilogyColors.TextPrimary
+            )
+            Text(
+                "Atur mode aplikasi, tema, keamanan, cloud backup, dan sinkronisasi.",
+                fontSize = 11.sp,
+                color = TrilogyColors.TextMuted
+            )
+        }
+
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            tabs.forEachIndexed { idx, label ->
+                FilterChip(
+                    selected = activeTab == idx,
+                    onClick = { activeTab = idx },
+                    label = { Text(label, fontSize = 12.sp) }
+                )
+            }
+        }
+
+        when (activeTab) {
+            0 -> GeneralModeTab(appMode = appMode, onModeChanged = onModeChanged)
+            1 -> ThemeTab(themePreset = themePreset, onThemeChanged = onThemeChanged)
+            2 -> SecurityCloudTab(
+                store = store,
+                client = client,
+                repo = repo,
+                revision = revision,
+                signedIn = signedIn,
+                statusMsg = statusMsg,
+                onAuthChanged = onAuthChanged,
+                onSync = onSync
+            )
+            else -> BackupSystemTab(store = store, repo = repo, revision = revision, onSync = onSync)
+        }
+    }
+}
+
+@Composable
+private fun GeneralModeTab(appMode: String, onModeChanged: (String) -> Unit) {
+    val modes = listOf(
+        Triple("Ringan", "Mode Ringan", "Fokus & minimalis: pindah mulus antar Planer, Keuangan, dan Catatan."),
+        Triple("Menengah", "Mode Menengah", "Terhubung: Mode Ringan + Beranda Gabungan (ringkasan harian 3 aplikasi)."),
+        Triple("Dalam", "Mode Dalam", "Penuh (Super-App): Mode Menengah + Cari global & sinkronisasi lintas modul."),
+    )
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                "Mode Penyatuan Aplikasi",
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp,
+                color = TrilogyColors.TextPrimary
+            )
+            modes.forEach { (key, title, desc) ->
+                val selected = appMode == key
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (selected) TrilogyColors.BgCard else TrilogyColors.BgRoot.copy(alpha = 0.4f))
+                        .clickable { onModeChanged(key) }
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(selected = selected, onClick = { onModeChanged(key) })
+                    Spacer(Modifier.width(6.dp))
+                    Column {
+                        Text(title, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = TrilogyColors.TextPrimary)
+                        Text(desc, fontSize = 11.sp, color = TrilogyColors.TextMuted)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThemeTab(themePreset: String, onThemeChanged: (String) -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Preset Tema Warna", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = TrilogyColors.TextPrimary)
+            TrilogyThemes.presets.forEach { preset ->
+                val selected = themePreset == preset.key
+                Card(
+                    onClick = { onThemeChanged(preset.key) },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = preset.bgSurface),
+                    border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) preset.accentBright else preset.bgCard),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(modifier = Modifier.size(18.dp).clip(CircleShape).background(preset.accent))
+                            Box(modifier = Modifier.size(18.dp).clip(CircleShape).background(preset.secondary))
+                            Text(preset.label, fontWeight = FontWeight.Bold, color = TrilogyColors.TextPrimary, fontSize = 13.sp)
+                        }
+                        if (selected) {
+                            Text("Aktif", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TrilogyColors.Ok)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SecurityCloudTab(
+    store: SecureStore,
+    client: SupabaseClient,
+    repo: LocalRepository,
+    revision: Int,
+    signedIn: Boolean,
+    statusMsg: String,
+    onAuthChanged: (Boolean, String, String) -> Unit,
+    onSync: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var email by remember { mutableStateOf(store.userEmail) }
+    var password by remember { mutableStateOf("") }
+    var passphrase by remember { mutableStateOf(store.passphrase) }
+    var syncLocked by remember { mutableStateOf(store.syncLockedNotebooks) }
+    var showPw by remember { mutableStateOf(false) }
+    var showPp by remember { mutableStateOf(false) }
+
+    val masterOn = remember(revision) { PinSecurity.isMasterPinEnabled(repo) }
+    val planerPinOn = remember(revision) { PinSecurity.isModulePinEnabled(repo, "planer") }
+    val keuanganPinOn = remember(revision) { PinSecurity.isModulePinEnabled(repo, "keuangan") }
+    val catatanPinOn = remember(revision) { PinSecurity.isModulePinEnabled(repo, "catatan") }
+
+    // Card 1: Kunci Utama (Master PIN)
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("KUNCI UTAMA", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TrilogyColors.TextMuted)
+            PinStatusRow(
+                icon = Icons.Filled.Lock,
+                title = "Master PIN Trilogy",
+                subtitle = "Diatur di PC & otomatis tersinkron ke HP.",
+                enabled = masterOn
+            )
+        }
+    }
+
+    // Card 2: PIN Per Subaplikasi
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("PIN PER SUBAPLIKASI", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TrilogyColors.TextMuted)
+            PinStatusRow(Icons.Filled.CheckCircle, "Planer", "Walk the Talk", planerPinOn)
+            PinStatusRow(Icons.Filled.AccountBalanceWallet, "Keuangan", "Rise with Purpose", keuanganPinOn)
+            PinStatusRow(Icons.Filled.Book, "Catatan", "Rebound with Pride · kunci per notebook tetap aktif", catatanPinOn)
+        }
+    }
+
+    // Card 3: Cloud Sync & Supabase
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("CLOUD SYNC & BACKUP (SUPABASE)", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TrilogyColors.TextMuted)
+            Text(statusMsg, fontSize = 11.sp, color = TrilogyColors.Secondary)
+
+            if (!signedIn) {
+                OutlinedTextField(
+                    value = email,
+                    onValueChange = { email = it },
+                    label = { Text("Email Supabase") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text("Password") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    visualTransformation = if (showPw) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showPw = !showPw }) {
+                            Icon(if (showPw) Icons.Filled.VisibilityOff else Icons.Filled.Visibility, contentDescription = "Toggle password")
+                        }
+                    }
+                )
+                Button(
+                    onClick = {
+                        scope.launch {
+                            val res = client.signIn(email, password)
+                            res.onSuccess {
+                                onAuthChanged(true, it, "Login berhasil sebagai $it")
+                            }.onFailure {
+                                onAuthChanged(false, "", "Login gagal: ${it.message}")
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent)
+                ) { Text("Login") }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(store.userEmail, color = TrilogyColors.Ok, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    OutlinedButton(onClick = {
+                        store.clearSession()
+                        onAuthChanged(false, "", "Berhasil logout.")
+                    }) { Text("Logout", fontSize = 11.sp) }
+                }
+            }
+
+            OutlinedTextField(
+                value = passphrase,
+                onValueChange = {
+                    passphrase = it
+                    store.passphrase = it
+                },
+                label = { Text("Passphrase Enkripsi TWENC1 (Keystore)") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                visualTransformation = if (showPp) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    IconButton(onClick = { showPp = !showPp }) {
+                        Icon(if (showPp) Icons.Filled.VisibilityOff else Icons.Filled.Visibility, contentDescription = "Toggle passphrase")
+                    }
+                }
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Tampilkan Notebook Terkunci", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TrilogyColors.TextPrimary)
+                    Text("Tetap terenkripsi TWENC1 & terkunci password.", fontSize = 10.sp, color = TrilogyColors.TextMuted)
+                }
+                Switch(
+                    checked = syncLocked,
+                    onCheckedChange = {
+                        syncLocked = it
+                        store.syncLockedNotebooks = it
+                    }
+                )
+            }
+
+            Button(
+                onClick = onSync,
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent)
+            ) {
+                Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Sinkronkan Sekarang")
+            }
+        }
+    }
+}
+
+@Composable
+private fun BackupSystemTab(
+    store: SecureStore,
+    repo: LocalRepository,
+    revision: Int,
+    onSync: () -> Unit,
+) {
+    val dirtyCount = remember(revision) { repo.countDirty() }
+    val plansCount = remember(revision) { repo.list("planer", "plans").size }
+    val txCount = remember(revision) { repo.list("keuangan", "transactions").size }
+    val pagesCount = remember(revision) { repo.list("catatan", "pages").size }
+    var hoursText by remember { mutableStateOf(store.reminderHours.toString()) }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("STATUS DATA LOKAL & SYNC", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TrilogyColors.TextMuted)
+            Text("Sync terakhir: ${store.lastSyncAt.ifEmpty { "Belum pernah" }}", fontSize = 12.sp, color = TrilogyColors.TextPrimary)
+            Text("Antrean upload (isDirty): $dirtyCount record", fontSize = 12.sp, color = if (dirtyCount > 0) TrilogyColors.Warn else TrilogyColors.Ok)
+            Text("Cache lokal: $plansCount rencana · $txCount transaksi · $pagesCount halaman", fontSize = 11.sp, color = TrilogyColors.TextMuted)
+            Spacer(Modifier.height(4.dp))
+            OutlinedTextField(
+                value = hoursText,
+                onValueChange = { raw ->
+                    hoursText = raw.filter { it.isDigit() }
+                    hoursText.toIntOrNull()?.let { store.reminderHours = it }
+                },
+                label = { Text("Interval Pengingat Backup Penuh (jam)") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true
+            )
+            Button(
+                onClick = onSync,
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent)
+            ) { Text("Push & Pull Semua Modul") }
+        }
+    }
+}
+
+@Composable
+private fun PinStatusRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    enabled: Boolean
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, contentDescription = null, tint = TrilogyColors.Secondary, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(10.dp))
+            Column {
+                Text(title, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = TrilogyColors.TextPrimary)
+                Text(subtitle, fontSize = 10.sp, color = TrilogyColors.TextMuted)
+            }
+        }
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (enabled) TrilogyColors.Ok.copy(alpha = 0.2f) else TrilogyColors.BgCard)
+                .padding(horizontal = 10.dp, vertical = 4.dp)
+        ) {
+            Text(
+                if (enabled) "Aktif" else "Off",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (enabled) TrilogyColors.Ok else TrilogyColors.TextMuted
+            )
+        }
+    }
+}

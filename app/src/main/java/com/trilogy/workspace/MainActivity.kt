@@ -1,0 +1,573 @@
+package com.trilogy.workspace
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Book
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.trilogy.workspace.alarm.AlarmHelper
+import com.trilogy.workspace.cloud.PinSecurity
+import com.trilogy.workspace.cloud.SecureStore
+import com.trilogy.workspace.cloud.SupabaseClient
+import com.trilogy.workspace.data.LocalRepository
+import com.trilogy.workspace.ui.screens.CatatanScreen
+import com.trilogy.workspace.ui.screens.GlobalSearchDialog
+import com.trilogy.workspace.ui.screens.HomeScreen
+import com.trilogy.workspace.ui.screens.KeuanganScreen
+import com.trilogy.workspace.ui.screens.PlanerScreen
+import com.trilogy.workspace.ui.screens.SettingsScreen
+import com.trilogy.workspace.ui.theme.TrilogyColors
+import com.trilogy.workspace.ui.theme.TrilogyTheme
+import com.trilogy.workspace.ui.theme.TrilogyThemes
+import kotlinx.coroutines.launch
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        AlarmHelper.ensureChannel(this)
+        setContent {
+            val context = LocalContext.current
+            val store = remember { SecureStore(context) }
+            var themePreset by remember { mutableStateOf(store.themePreset) }
+            TrilogyTheme(presetKey = themePreset) {
+                TrilogyApp(
+                    store = store,
+                    themePreset = themePreset,
+                    onThemeChanged = { nextKey ->
+                        store.themePreset = nextKey
+                        themePreset = nextKey
+                    }
+                )
+            }
+        }
+    }
+}
+
+private enum class AppTab(val key: String, val label: String, val icon: ImageVector) {
+    HOME("home", "Beranda", Icons.Filled.Home),
+    PLANER("planer", "Planer", Icons.Filled.CheckCircle),
+    KEUANGAN("keuangan", "Keuangan", Icons.Filled.AccountBalanceWallet),
+    CATATAN("catatan", "Catatan", Icons.Filled.Book),
+    AKUN("akun", "Pengaturan", Icons.Filled.Settings),
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TrilogyApp(
+    store: SecureStore,
+    themePreset: String,
+    onThemeChanged: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val client = remember { SupabaseClient(store) }
+    val repo = remember { LocalRepository(context) }
+    val scope = rememberCoroutineScope()
+
+    var activeTab by remember { mutableStateOf(AppTab.HOME) }
+    var appMode by remember { mutableStateOf(store.appMode) }
+    var signedIn by remember { mutableStateOf(store.isSignedIn()) }
+    var userEmail by remember { mutableStateOf(store.userEmail) }
+    var dataRevision by remember { mutableIntStateOf(0) }
+    var statusMsg by remember { mutableStateOf("Siap digunakan — offline-first & sync 2 arah aktif.") }
+    var isLoading by remember { mutableStateOf(false) }
+    var showGlobalSearch by remember { mutableStateOf(false) }
+    var showModeMenu by remember { mutableStateOf(false) }
+
+    // Master PIN & Per-Module PIN enforcement (synced from PC)
+    var masterUnlocked by remember { mutableStateOf(!PinSecurity.isMasterPinEnabled(repo)) }
+    var unlockedModules by remember { mutableStateOf(setOf<String>()) }
+    var pendingTab by remember { mutableStateOf<AppTab?>(null) }
+    var pinError by remember { mutableStateOf("") }
+
+    fun requestTab(target: AppTab) {
+        val isModule = target in listOf(AppTab.PLANER, AppTab.KEUANGAN, AppTab.CATATAN)
+        if (isModule && PinSecurity.isModulePinEnabled(repo, target.key) && !unlockedModules.contains(target.key)) {
+            pinError = ""
+            pendingTab = target
+        } else {
+            activeTab = target
+        }
+    }
+
+    fun requestModuleByKey(key: String) {
+        val target = AppTab.entries.firstOrNull { it.key == key } ?: AppTab.HOME
+        requestTab(target)
+    }
+
+    fun triggerSync() {
+        if (!store.isSignedIn()) {
+            activeTab = AppTab.AKUN
+            statusMsg = "Login ke akun Supabase terlebih dahulu."
+            return
+        }
+        if (store.encryptRecords && store.passphrase.isEmpty()) {
+            activeTab = AppTab.AKUN
+            statusMsg = "Isi passphrase enkripsi TWENC1 terlebih dahulu."
+            return
+        }
+        scope.launch {
+            isLoading = true
+            statusMsg = "Menyinkronkan & mendekripsi data…"
+            val res = client.runFullSync(repo, store.passphrase)
+            isLoading = false
+            res.onSuccess {
+                store.lastSyncAt = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+                dataRevision++
+                statusMsg = if (it.decryptErrors > 0) {
+                    "Tersinkron (↑${it.pushedCount}), tapi ${it.decryptErrors} record gagal dekripsi (cek passphrase)."
+                } else {
+                    "Sync berhasil! ↑${it.pushedCount} push · Planer ${it.planerCount}, Keuangan ${it.keuanganCount}, Catatan ${it.catatanCount}."
+                }
+            }.onFailure {
+                statusMsg = "Sync gagal: ${it.message}"
+            }
+        }
+    }
+
+    Scaffold(
+        containerColor = TrilogyColors.BgRoot,
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = TrilogyColors.BgRoot,
+                    titleContentColor = TrilogyColors.TextPrimary
+                ),
+                title = {
+                    Column {
+                        Text("Trilogy", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                        Text(
+                            if (signedIn) userEmail.ifEmpty { "Terhubung" } else "Belum login",
+                            fontSize = 11.sp,
+                            color = if (signedIn) TrilogyColors.Ok else TrilogyColors.Warn
+                        )
+                    }
+                },
+                actions = {
+                    if (appMode == "Dalam") {
+                        IconButton(onClick = { showGlobalSearch = true }) {
+                            Icon(Icons.Filled.Search, contentDescription = "Cari lintas modul", tint = TrilogyColors.TextPrimary)
+                        }
+                    }
+                    TextButton(onClick = { showModeMenu = true }) {
+                        Text("Mode $appMode ▾", fontSize = 11.sp, color = TrilogyColors.Secondary, fontWeight = FontWeight.SemiBold)
+                    }
+                    DropdownMenu(
+                        expanded = showModeMenu,
+                        onDismissRequest = { showModeMenu = false }
+                    ) {
+                        listOf("Ringan", "Menengah", "Dalam").forEach { m ->
+                            DropdownMenuItem(
+                                text = { Text("Mode $m") },
+                                onClick = {
+                                    store.appMode = m
+                                    appMode = m
+                                    showModeMenu = false
+                                }
+                            )
+                        }
+                    }
+                    if (isLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.padding(end = 12.dp),
+                            color = TrilogyColors.Secondary,
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        IconButton(onClick = { triggerSync() }) {
+                            Icon(Icons.Filled.Refresh, contentDescription = "Sync", tint = TrilogyColors.Secondary)
+                        }
+                    }
+                }
+            )
+        },
+        bottomBar = {
+            NavigationBar(containerColor = TrilogyColors.BgSurface) {
+                AppTab.entries.forEach { tab ->
+                    NavigationBarItem(
+                        selected = activeTab == tab,
+                        onClick = { requestTab(tab) },
+                        icon = { Icon(tab.icon, contentDescription = tab.label) },
+                        label = { Text(tab.label, fontSize = 10.sp) }
+                    )
+                }
+            }
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(TrilogyColors.BgRoot)
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            when (activeTab) {
+                AppTab.HOME -> HomeScreen(
+                    repo = repo,
+                    revision = dataRevision,
+                    signedIn = signedIn,
+                    statusMsg = statusMsg,
+                    appMode = appMode,
+                    onSyncClick = { triggerSync() },
+                    onOpenAccount = { activeTab = AppTab.AKUN },
+                    onNavigateModule = { key -> requestModuleByKey(key) }
+                )
+
+                AppTab.PLANER -> PlanerScreen(
+                    repo = repo,
+                    revision = dataRevision,
+                    onDataChanged = { msg ->
+                        statusMsg = msg
+                        dataRevision++
+                    }
+                )
+
+                AppTab.KEUANGAN -> KeuanganScreen(
+                    repo = repo,
+                    revision = dataRevision,
+                    onDataChanged = { msg ->
+                        statusMsg = msg
+                        dataRevision++
+                    }
+                )
+
+                AppTab.CATATAN -> CatatanScreen(
+                    repo = repo,
+                    revision = dataRevision,
+                    onDataChanged = { msg ->
+                        statusMsg = msg
+                        dataRevision++
+                    }
+                )
+
+                AppTab.AKUN -> SettingsScreen(
+                    store = store,
+                    client = client,
+                    repo = repo,
+                    revision = dataRevision,
+                    signedIn = signedIn,
+                    statusMsg = statusMsg,
+                    appMode = appMode,
+                    themePreset = themePreset,
+                    onModeChanged = { m ->
+                        store.appMode = m
+                        appMode = m
+                    },
+                    onThemeChanged = onThemeChanged,
+                    onAuthChanged = { isNowSigned, email, msg ->
+                        signedIn = isNowSigned
+                        userEmail = email
+                        statusMsg = msg
+                    },
+                    onSync = { triggerSync() }
+                )
+            }
+        }
+    }
+
+    if (showGlobalSearch) {
+        GlobalSearchDialog(
+            repo = repo,
+            revision = dataRevision,
+            onDismiss = { showGlobalSearch = false },
+            onSelectModule = { key -> requestModuleByKey(key) }
+        )
+    }
+
+    // Master PIN Lock Dialog (if enabled in synced settings)
+    if (!masterUnlocked && PinSecurity.isMasterPinEnabled(repo)) {
+        var pinInput by remember { mutableStateOf("") }
+        var showPin by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = {},
+            containerColor = TrilogyColors.BgSurface,
+            title = { Text("Kunci Master PIN Trilogy", color = TrilogyColors.TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Masukkan Master PIN yang diatur di PC untuk membuka aplikasi.", fontSize = 12.sp, color = TrilogyColors.TextMuted)
+                    OutlinedTextField(
+                        value = pinInput,
+                        onValueChange = { pinInput = it; pinError = "" },
+                        label = { Text("Master PIN") },
+                        singleLine = true,
+                        visualTransformation = if (showPin) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showPin = !showPin }) {
+                                Icon(if (showPin) Icons.Filled.VisibilityOff else Icons.Filled.Visibility, contentDescription = "Toggle PIN")
+                            }
+                        }
+                    )
+                    if (pinError.isNotEmpty()) Text(pinError, fontSize = 11.sp, color = TrilogyColors.Danger)
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (PinSecurity.verifyMasterPin(repo, pinInput)) {
+                            masterUnlocked = true
+                            pinError = ""
+                        } else {
+                            pinError = "Master PIN salah."
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent)
+                ) { Text("Buka") }
+            }
+        )
+    }
+
+    // Per-Subapplication PIN Dialog
+    pendingTab?.let { target ->
+        var pinInput by remember(target.key) { mutableStateOf("") }
+        var showPin by remember(target.key) { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { pendingTab = null },
+            containerColor = TrilogyColors.BgSurface,
+            title = { Text("PIN ${target.label}", color = TrilogyColors.TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Subaplikasi ${target.label} dikunci. Masukkan PIN untuk melanjutkan.", fontSize = 12.sp, color = TrilogyColors.TextMuted)
+                    OutlinedTextField(
+                        value = pinInput,
+                        onValueChange = { pinInput = it; pinError = "" },
+                        label = { Text("PIN ${target.label}") },
+                        singleLine = true,
+                        visualTransformation = if (showPin) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showPin = !showPin }) {
+                                Icon(if (showPin) Icons.Filled.VisibilityOff else Icons.Filled.Visibility, contentDescription = "Toggle PIN")
+                            }
+                        }
+                    )
+                    if (pinError.isNotEmpty()) Text(pinError, fontSize = 11.sp, color = TrilogyColors.Danger)
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (PinSecurity.verifyModulePin(repo, target.key, pinInput)) {
+                            unlockedModules = unlockedModules + target.key
+                            activeTab = target
+                            pendingTab = null
+                            pinError = ""
+                        } else {
+                            pinError = "PIN ${target.label} salah."
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent)
+                ) { Text("Buka") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingTab = null }) { Text("Batal") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun AccountScreen(
+    store: SecureStore,
+    client: SupabaseClient,
+    signedIn: Boolean,
+    statusMsg: String,
+    appMode: String,
+    themePreset: String,
+    onModeChanged: (String) -> Unit,
+    onThemeChanged: (String) -> Unit,
+    onAuthChanged: (Boolean, String, String) -> Unit,
+    onSync: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var email by remember { mutableStateOf(store.userEmail) }
+    var password by remember { mutableStateOf("") }
+    var passphrase by remember { mutableStateOf(store.passphrase) }
+    var showPw by remember { mutableStateOf(false) }
+    var showPp by remember { mutableStateOf(false) }
+
+    // 1. Akun & Cloud Card
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Akun Supabase & Android Keystore", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = TrilogyColors.TextPrimary)
+            Text(statusMsg, fontSize = 12.sp, color = TrilogyColors.TextMuted)
+
+            if (!signedIn) {
+                OutlinedTextField(
+                    value = email,
+                    onValueChange = { email = it },
+                    label = { Text("Email") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text("Password") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    visualTransformation = if (showPw) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showPw = !showPw }) {
+                            Icon(if (showPw) Icons.Filled.VisibilityOff else Icons.Filled.Visibility, contentDescription = "Toggle password")
+                        }
+                    }
+                )
+                Button(
+                    onClick = {
+                        scope.launch {
+                            val res = client.signIn(email, password)
+                            res.onSuccess {
+                                onAuthChanged(true, it, "Login berhasil sebagai $it")
+                            }.onFailure {
+                                onAuthChanged(false, "", "Login gagal: ${it.message}")
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent)
+                ) { Text("Login") }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(store.userEmail, color = TrilogyColors.Ok, fontWeight = FontWeight.SemiBold)
+                    OutlinedButton(onClick = {
+                        store.clearSession()
+                        onAuthChanged(false, "", "Berhasil logout.")
+                    }) { Text("Logout") }
+                }
+            }
+
+            OutlinedTextField(
+                value = passphrase,
+                onValueChange = {
+                    passphrase = it
+                    store.passphrase = it
+                },
+                label = { Text("Passphrase Enkripsi TWENC1 (Disimpan di Keystore)") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                visualTransformation = if (showPp) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    IconButton(onClick = { showPp = !showPp }) {
+                        Icon(if (showPp) Icons.Filled.VisibilityOff else Icons.Filled.Visibility, contentDescription = "Toggle passphrase")
+                    }
+                }
+            )
+            Text(
+                "Cukup diisi 1× di HP ini — tersimpan terenkripsi di Android Keystore sehingga tidak perlu diketik ulang.",
+                fontSize = 11.sp,
+                color = TrilogyColors.TextMuted
+            )
+
+            Button(
+                onClick = onSync,
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent)
+            ) { Text("Sinkron & Verifikasi Dekripsi") }
+        }
+    }
+
+    // 2. Pengaturan Mode & Tema (mirroring PC Settings)
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Mode Aplikasi & Tema", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = TrilogyColors.TextPrimary)
+            Text("Mode Penyatuan:", fontSize = 12.sp, color = TrilogyColors.TextMuted)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("Ringan", "Menengah", "Dalam").forEach { m ->
+                    FilterChip(
+                        selected = appMode == m,
+                        onClick = { onModeChanged(m) },
+                        label = { Text(m, fontSize = 12.sp) }
+                    )
+                }
+            }
+            Spacer(Modifier.height(2.dp))
+            Text("Preset Tema Warna:", fontSize = 12.sp, color = TrilogyColors.TextMuted)
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                TrilogyThemes.presets.forEach { preset ->
+                    FilterChip(
+                        selected = themePreset == preset.key,
+                        onClick = { onThemeChanged(preset.key) },
+                        label = { Text(preset.label, fontSize = 11.sp) }
+                    )
+                }
+            }
+        }
+    }
+}
