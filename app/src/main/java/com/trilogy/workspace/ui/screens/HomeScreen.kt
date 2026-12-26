@@ -40,8 +40,21 @@ import java.util.Locale
 import kotlin.math.abs
 
 private fun formatShortIdr(amount: Double): String {
+    val safe = if (amount.isFinite()) amount else 0.0
     val nf = NumberFormat.getNumberInstance(Locale("id", "ID")).apply { maximumFractionDigits = 0 }
-    return "${if (amount < 0) "-" else ""}Rp ${nf.format(abs(amount))}"
+    return "${if (safe < 0) "-" else ""}Rp ${nf.format(abs(safe))}"
+}
+
+private fun safeStr(obj: org.json.JSONObject, key: String, fallback: String = ""): String {
+    if (obj.isNull(key)) return fallback
+    val v = obj.optString(key, fallback)
+    return if (v.isBlank() || v == "null") fallback else v
+}
+
+private fun safeDouble(obj: org.json.JSONObject, key: String, fallback: Double = 0.0): Double {
+    if (obj.isNull(key)) return fallback
+    val v = obj.optDouble(key, fallback)
+    return if (v.isFinite()) v else fallback
 }
 
 private fun greetingForNow(): String = when (LocalTime.now().hour) {
@@ -80,8 +93,8 @@ fun HomeScreen(
         var income = 0.0
         var expense = 0.0
         txs.forEach { r ->
-            val t = r.data.optString("tx_type", r.data.optString("type", "")).lowercase()
-            val amt = r.data.optDouble("amount_idr", r.data.optDouble("amount", 0.0))
+            val t = safeStr(r.data, "tx_type", safeStr(r.data, "type", "")).lowercase()
+            val amt = safeDouble(r.data, "amount_idr", safeDouble(r.data, "amount", 0.0))
             if (t == "income" || t == "pemasukan") income += amt
             else if (t == "expense" || t == "pengeluaran") expense += amt
         }
@@ -195,7 +208,7 @@ fun HomeScreen(
                             Text("Dari Walk the Talk", fontSize = 10.sp, color = TrilogyColors.TextMuted)
                         }
                         Text(
-                            "Kelola →",
+                            "Kelola \u2192",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             color = TrilogyColors.PlanerRed,
@@ -262,7 +275,7 @@ fun HomeScreen(
                             Text("Dari Rise with Purpose", fontSize = 10.sp, color = TrilogyColors.TextMuted)
                         }
                         Text(
-                            "Kelola →",
+                            "Kelola \u2192",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             color = TrilogyColors.KeuanganOrange,
@@ -274,11 +287,11 @@ fun HomeScreen(
                     } else {
                         txs.take(5).forEach { rec ->
                             val d = rec.data
-                            val txType = d.optString("tx_type", d.optString("type", "")).lowercase()
+                            val txType = safeStr(d, "tx_type", safeStr(d, "type", "")).lowercase()
                             val isIncome = txType == "income" || txType == "pemasukan"
-                            val amt = d.optDouble("amount_idr", d.optDouble("amount", 0.0))
-                            val label = d.optString("notes", d.optString("party", d.optString("category_name", "Transaksi")))
-                                .ifBlank { d.optString("category_name", "Transaksi") }
+                            val amt = safeDouble(d, "amount_idr", safeDouble(d, "amount", 0.0))
+                            val label = safeStr(d, "notes", safeStr(d, "party", safeStr(d, "category_name", "Transaksi")))
+                                .ifBlank { safeStr(d, "category_name", "Transaksi") }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -330,7 +343,7 @@ fun HomeScreen(
                             )
                         }
                         Text(
-                            "Buka →",
+                            "Buka \u2192",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             color = TrilogyColors.CatatanYellow,
