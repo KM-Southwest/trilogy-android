@@ -3,7 +3,11 @@ package com.trilogy.workspace.cloud
 import com.trilogy.workspace.data.LocalRecord
 import com.trilogy.workspace.data.LocalRepository
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicInteger
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -108,7 +112,11 @@ class SupabaseClient(private val store: SecureStore) {
         }
     }
 
-    suspend fun runFullSync(repo: LocalRepository, passphrase: String): Result<SyncSummary> = withContext(Dispatchers.IO) {
+    suspend fun runFullSync(
+        repo: LocalRepository,
+        passphrase: String,
+        onProgress: (String) -> Unit = {}
+    ): Result<SyncSummary> = withContext(Dispatchers.IO) {
         if (!store.isSignedIn()) return@withContext Result.failure(RuntimeException("Belum login."))
         try {
             var errors = 0
@@ -117,6 +125,7 @@ class SupabaseClient(private val store: SecureStore) {
             for (mod in listOf("planer", "keuangan", "catatan")) {
                 // 1. Push dirty local edits in batches of 100
                 val dirty = repo.dirtyFor(mod)
+                if (dirty.isNotEmpty()) { onProgress("Mengunggah $mod (${dirty.size} data)…") }
                 for (chunk in dirty.chunked(100)) {
                     val payloadArr = JSONArray()
                     chunk.forEach { rec ->
@@ -150,6 +159,7 @@ class SupabaseClient(private val store: SecureStore) {
                 }
 
                 // 2. Pull remote records & decrypt into local repository
+                onProgress("Menarik data $mod dari cloud…")
                 val uid = URLEncoder.encode("eq.${store.userId}", "UTF-8")
                 val mk = URLEncoder.encode("eq.$mod", "UTF-8")
                 val (code, text) = request("GET", "/rest/v1/sync_records?user_id=$uid&module_key=$mk&order=updated_at.asc")
@@ -157,33 +167,46 @@ class SupabaseClient(private val store: SecureStore) {
                     return@withContext Result.failure(RuntimeException("Gagal tarik $mod (HTTP $code): $text"))
                 }
                 val arr = JSONArray(text)
-                var okCount = 0
-                for (i in 0 until arr.length()) {
-                    val rec = arr.getJSONObject(i)
-                    val table = rec.optString("table_name", "")
-                    val sid = rec.optString("sync_id", "")
-                    val updatedAt = rec.optString("updated_at", "")
-                    val del = rec.optString("deleted_at", "").ifEmpty { null }
-                    val enc = rec.optString("payload_enc", "")
-                    val decoded: JSONObject? = if (enc.isNotEmpty() && enc != "null") {
-                        try {
-                            JSONObject(TwEncCrypto.decryptJsonFromBase64(enc, passphrase))
-                        } catch (_: Exception) {
-                            errors += 1
-                            null
+                val total = arr.length()
+                val doneCounter = AtomicInteger(0)
+                val errCounter = AtomicInteger(0)
+                val recordsList = List(total) { i -> arr.getJSONObject(i) }
+
+                val decodedList = coroutineScope {
+                    recordsList.chunked(8).map { batch ->
+                        async(Dispatchers.Default) {
+                            batch.mapNotNull { rec ->
+                                val table = rec.optString("table_name", "")
+                                val sid = rec.optString("sync_id", "")
+                                val updatedAt = rec.optString("updated_at", "")
+                                val del = rec.optString("deleted_at", "").ifEmpty { null }
+                                val enc = rec.optString("payload_enc", "")
+                                val decoded: JSONObject? = if (enc.isNotEmpty() && enc != "null") {
+                                    try {
+                                        JSONObject(TwEncCrypto.decryptJsonFromBase64(enc, passphrase))
+                                    } catch (_: Exception) {
+                                        errCounter.incrementAndGet()
+                                        null
+                                    }
+                                } else {
+                                    rec.optJSONObject("payload_json")
+                                }
+                                val cur = doneCounter.incrementAndGet()
+                                if (cur % 10 == 0 || cur == total) {
+                                    onProgress("Mendekripsi $mod… ($cur/$total)")
+                                }
+                                if (decoded != null && table.isNotEmpty() && sid.isNotEmpty()) {
+                                    LocalRecord(mod, table, sid, decoded, updatedAt, isDirty = false, deletedAt = del)
+                                } else {
+                                    null
+                                }
+                            }
                         }
-                    } else {
-                        rec.optJSONObject("payload_json")
-                    }
-                    if (decoded != null && table.isNotEmpty() && sid.isNotEmpty()) {
-                        repo.upsert(
-                            LocalRecord(mod, table, sid, decoded, updatedAt, isDirty = false, deletedAt = del),
-                            persist = false
-                        )
-                        okCount += 1
-                    }
+                    }.awaitAll().flatten()
                 }
-                counts[mod] = okCount
+                decodedList.forEach { repo.upsert(it, persist = false) }
+                errors += errCounter.get()
+                counts[mod] = decodedList.size
             }
             repo.save()
             Result.success(
