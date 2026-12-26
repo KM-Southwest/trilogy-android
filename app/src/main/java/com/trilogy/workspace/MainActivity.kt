@@ -110,7 +110,7 @@ private enum class AppTab(val key: String, val label: String, val icon: ImageVec
     PLANER("planer", "Planer", Icons.Filled.CheckCircle),
     KEUANGAN("keuangan", "Keuangan", Icons.Filled.AccountBalanceWallet),
     CATATAN("catatan", "Catatan", Icons.Filled.Book),
-    AKUN("akun", "Pengaturan", Icons.Filled.Settings),
+    AKUN("akun", "Setelan", Icons.Filled.Settings),
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -251,7 +251,7 @@ fun TrilogyApp(
                         selected = activeTab == tab,
                         onClick = { requestTab(tab) },
                         icon = { Icon(tab.icon, contentDescription = tab.label) },
-                        label = { Text(tab.label, fontSize = 10.sp) }
+                        label = { Text(tab.label, fontSize = 10.sp, maxLines = 1) }
                     )
                 }
             }
