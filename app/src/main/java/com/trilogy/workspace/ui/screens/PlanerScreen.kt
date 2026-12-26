@@ -70,12 +70,13 @@ import com.trilogy.workspace.ui.theme.TrilogyColors
 import org.json.JSONArray
 import org.json.JSONObject
 
-private val LocalPlanEditTrigger = compositionLocalOf<(LocalRecord) -> Unit> { {} }
-private val LocalPlanDeleteTrigger = compositionLocalOf<(LocalRecord) -> Unit> { {} }
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.UUID
+
+private val LocalPlanEditTrigger = compositionLocalOf<(LocalRecord) -> Unit> { {} }
+private val LocalPlanDeleteTrigger = compositionLocalOf<(LocalRecord) -> Unit> { {} }
 
 private val ymdRegex = Regex("^(\\d{4}-\\d{2}-\\d{2})")
 
@@ -968,7 +969,7 @@ private fun EditPlanDialog(
                     OutlinedButton(onClick = {
                         val t = newSub.trim()
                         if (t.isNotEmpty()) {
-                            subtasks = subtasks + (t to false)
+                            subtasks = (subtasks + (t to false)).toMutableList()
                             newSub = ""
                         }
                     }) { Text("+") }
