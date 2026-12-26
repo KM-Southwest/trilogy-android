@@ -4,6 +4,7 @@ import android.util.Base64
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.Cipher
 import javax.crypto.Mac
 import javax.crypto.SecretKeyFactory
@@ -23,14 +24,20 @@ object TwEncCrypto {
     private const val SALT_LEN = 16
     private const val ITERATIONS = 150_000
     private const val FERNET_VERSION: Byte = 0x80.toByte()
+    private val keyCache = ConcurrentHashMap<String, Pair<ByteArray, ByteArray>>()
 
     private fun deriveKeys(passphrase: String, salt: ByteArray): Pair<ByteArray, ByteArray> {
+        val saltHex = salt.joinToString("") { "%02x".format(it) }
+        val cacheKey = "${passphrase.hashCode()}|${passphrase.length}|$saltHex"
+        keyCache[cacheKey]?.let { return it }
         val spec = PBEKeySpec(passphrase.toCharArray(), salt, ITERATIONS, 256)
         val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
         val rawKey = factory.generateSecret(spec).encoded
         val signingKey = rawKey.copyOfRange(0, 16)
         val encryptionKey = rawKey.copyOfRange(16, 32)
-        return signingKey to encryptionKey
+        val pair = signingKey to encryptionKey
+        keyCache[cacheKey] = pair
+        return pair
     }
 
     private fun hmacSha256(key: ByteArray, data: ByteArray): ByteArray {
