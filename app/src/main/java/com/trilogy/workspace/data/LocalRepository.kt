@@ -124,4 +124,46 @@ class LocalRepository(context: Context) {
         records.clear()
         if (file.exists()) file.delete()
     }
+
+    @Synchronized
+    fun exportJsonString(): String {
+        val arr = JSONArray()
+        records.values.forEach { r ->
+            arr.put(
+                JSONObject()
+                    .put("module_key", r.moduleKey)
+                    .put("table_name", r.tableName)
+                    .put("sync_id", r.syncId)
+                    .put("data", r.data)
+                    .put("updated_at", r.updatedAt)
+                    .put("is_dirty", r.isDirty)
+                    .put("deleted_at", r.deletedAt ?: "")
+            )
+        }
+        return arr.toString()
+    }
+
+    @Synchronized
+    fun importJsonString(rawJson: String): Int {
+        val arr = JSONArray(rawJson)
+        var count = 0
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val rawDel = o.optString("deleted_at", "")
+            val del = if (rawDel.isBlank() || rawDel == "null") null else rawDel
+            val r = LocalRecord(
+                moduleKey = o.getString("module_key"),
+                tableName = o.getString("table_name"),
+                syncId = o.getString("sync_id"),
+                data = o.optJSONObject("data") ?: JSONObject(),
+                updatedAt = o.optString("updated_at", ""),
+                isDirty = o.optBoolean("is_dirty", false),
+                deletedAt = del
+            )
+            records[keyOf(r.moduleKey, r.tableName, r.syncId)] = r
+            count++
+        }
+        save()
+        return count
+    }
 }
