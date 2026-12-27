@@ -14,8 +14,8 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 /**
- * Ekspor file Excel `.xlsx` asli (OOXML) menggunakan `ZipOutputStream` bawaan JVM/Android.
- * Tanpa dependency berat (Apache POI), tetap terbuka rapi di Microsoft Excel & Google Sheets.
+ * Ekspor file Excel `.xlsx` asli (OOXML) dengan styling warna header Maroon (#7E1E3A),
+ * border tipis, format angka `#,##0`, dan lebar kolom otomatis.
  */
 object SummaryXlsxHelper {
     private fun escXml(s: String): String = s
@@ -36,18 +36,52 @@ object SummaryXlsxHelper {
         return sb.toString()
     }
 
+    private fun buildStylesXml(): String =
+        """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""" +
+            """<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">""" +
+            """<numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0"/></numFmts>""" +
+            """<fonts count="2">""" +
+            """<font><sz val="11"/><name val="Calibri"/></font>""" +
+            """<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>""" +
+            """</fonts>""" +
+            """<fills count="3">""" +
+            """<fill><patternFill patternType="none"/></fill>""" +
+            """<fill><patternFill patternType="gray125"/></fill>""" +
+            """<fill><patternFill patternType="solid"><fgColor rgb="FF7E1E3A"/></patternFill></fill>""" +
+            """</fills>""" +
+            """<borders count="2">""" +
+            """<border><left/><right/><top/><bottom/><diagonal/></border>""" +
+            """<border><left style="thin"><color rgb="FFD8C9D0"/></left><right style="thin"><color rgb="FFD8C9D0"/></right><top style="thin"><color rgb="FFD8C9D0"/></top><bottom style="thin"><color rgb="FFD8C9D0"/></bottom><diagonal/></border>""" +
+            """</borders>""" +
+            """<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>""" +
+            """<cellXfs count="3">""" +
+            """<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1"/>""" +
+            """<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/>""" +
+            """<xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1"/>""" +
+            """</cellXfs>""" +
+            """</styleSheet>"""
+
     private fun buildSheetXml(rows: List<List<Any>>): String {
+        val widths = listOf(20, 12, 10, 14, 12, 16, 18, 18, 24, 28)
         val sb = StringBuilder()
         sb.append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""")
-        sb.append("""<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>""")
+        sb.append("""<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">""")
+        sb.append("<cols>")
+        widths.forEachIndexed { idx, w ->
+            val col = idx + 1
+            sb.append("""<col min="$col" max="$col" width="$w" customWidth="1"/>""")
+        }
+        sb.append("</cols><sheetData>")
         rows.forEachIndexed { rIdx, row ->
             val rNum = rIdx + 1
+            val isHeader = rIdx == 0
             sb.append("""<row r="$rNum">""")
             row.forEachIndexed { cIdx, cell ->
                 val ref = "${colLetter(cIdx)}$rNum"
-                when (cell) {
-                    is Number -> sb.append("""<c r="$ref"><v>$cell</v></c>""")
-                    else -> sb.append("""<c r="$ref" t="inlineStr"><is><t>${escXml(cell.toString())}</t></is></c>""")
+                when {
+                    isHeader -> sb.append("""<c r="$ref" s="1" t="inlineStr"><is><t>${escXml(cell.toString())}</t></is></c>""")
+                    cell is Number -> sb.append("""<c r="$ref" s="2"><v>$cell</v></c>""")
+                    else -> sb.append("""<c r="$ref" s="0" t="inlineStr"><is><t>${escXml(cell.toString())}</t></is></c>""")
                 }
             }
             sb.append("</row>")
@@ -93,6 +127,7 @@ object SummaryXlsxHelper {
                         """<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>""" +
                         """<Default Extension="xml" ContentType="application/xml"/>""" +
                         """<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>""" +
+                        """<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>""" +
                         """<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>""" +
                         """</Types>"""
                 )
@@ -114,8 +149,10 @@ object SummaryXlsxHelper {
                     """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""" +
                         """<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">""" +
                         """<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>""" +
+                        """<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>""" +
                         """</Relationships>"""
                 )
+                put("xl/styles.xml", buildStylesXml())
                 put("xl/worksheets/sheet1.xml", buildSheetXml(rows))
             }
 
