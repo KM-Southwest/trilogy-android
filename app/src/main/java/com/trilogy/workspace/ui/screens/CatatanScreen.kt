@@ -54,11 +54,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
@@ -250,6 +254,10 @@ fun CatatanScreen(
                 PageEditorView(
                     page = currentPage,
                     blocks = pageBlocks,
+                    otherPages = pages.filter {
+                        it.syncId != currentPage.syncId &&
+                            (!isTruthy(it.data.opt("notebook_is_locked")) || unlockedNotebookIds.contains(it.data.optString("notebook_uid", "")))
+                    },
                     onSave = { newTitle, newBody ->
                         val next = JSONObject(currentPage.data.toString())
                         next.put("title", newTitle)
@@ -671,6 +679,7 @@ private fun PageListCard(rec: LocalRecord, onClick: () -> Unit) {
 private fun PageEditorView(
     page: LocalRecord,
     blocks: List<LocalRecord>,
+    otherPages: List<LocalRecord>,
     onSave: (String, String) -> Unit,
     onAddBlock: (blockType: String, content: String) -> Unit,
     onDeleteBlock: (String) -> Unit,
@@ -684,6 +693,9 @@ private fun PageEditorView(
     var showPdf by remember { mutableStateOf(false) }
     var showTable by remember { mutableStateOf(false) }
     var readMode by remember { mutableStateOf(false) }
+    var wysiwyg by remember { mutableStateOf(true) }
+    var splitView by remember { mutableStateOf(false) }
+    var splitPage by remember { mutableStateOf<LocalRecord?>(otherPages.firstOrNull()) }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -699,6 +711,16 @@ private fun PageEditorView(
                     selected = readMode,
                     onClick = { readMode = !readMode },
                     label = { Text(if (readMode) "Mode Baca" else "Mode Edit", fontSize = 11.sp) }
+                )
+                FilterChip(
+                    selected = wysiwyg && !readMode,
+                    onClick = { wysiwyg = !wysiwyg; readMode = false },
+                    label = { Text(if (wysiwyg) "WYSIWYG" else "Raw", fontSize = 11.sp) }
+                )
+                FilterChip(
+                    selected = splitView,
+                    onClick = { splitView = !splitView },
+                    label = { Text("Split View", fontSize = 11.sp) }
                 )
                 OutlinedButton(onClick = { showTable = true }) {
                     Icon(Icons.Filled.GridOn, contentDescription = null, modifier = Modifier.size(15.dp))
@@ -792,12 +814,60 @@ private fun PageEditorView(
                     }
                 }
             } else {
-                OutlinedTextField(
-                    value = body,
-                    onValueChange = { body = it },
-                    label = { Text("Isi Catatan") },
-                    modifier = Modifier.fillMaxWidth().height(260.dp)
-                )
+                val editorField: @Composable (Modifier) -> Unit = { mod ->
+                    OutlinedTextField(
+                        value = body,
+                        onValueChange = { body = it },
+                        label = { Text(if (wysiwyg) "Isi Catatan (WYSIWYG)" else "Isi Catatan (Raw)") },
+                        visualTransformation = if (wysiwyg) remember { WysiwygMarkdownTransformation() } else VisualTransformation.None,
+                        modifier = mod.height(260.dp)
+                    )
+                }
+                if (splitView) {
+                    if (otherPages.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            otherPages.take(10).forEach { op ->
+                                val opTitle = op.data.optString("title", "Halaman")
+                                FilterChip(
+                                    selected = splitPage?.syncId == op.syncId,
+                                    onClick = { splitPage = op },
+                                    label = { Text(opTitle.take(16), fontSize = 10.sp) }
+                                )
+                            }
+                        }
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        editorField(Modifier.weight(1f))
+                        Card(
+                            modifier = Modifier.weight(1f).height(260.dp),
+                            colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgCard),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            val sp = splitPage ?: otherPages.firstOrNull()
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    sp?.data?.optString("title", "Halaman 2") ?: "Belum ada halaman lain",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TrilogyColors.CatatanYellow,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val spBody = stripHtml(sp?.data?.optString("content_text", sp.data.optString("content", "")) ?: "")
+                                Text(
+                                    renderRichLine(spBody.take(600)),
+                                    fontSize = 11.sp,
+                                    color = TrilogyColors.TextPrimary
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    editorField(Modifier.fillMaxWidth())
+                }
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -933,6 +1003,47 @@ private fun TableGridPreview(jsonStr: String) {
                 }
             }
         }
+    }
+}
+
+private class WysiwygMarkdownTransformation : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        val raw = text.text
+        val styled = buildAnnotatedString {
+            append(raw)
+            // Headings: # Judul
+            Regex("(?m)^#\\s+.+$").findAll(raw).forEach { m ->
+                addStyle(SpanStyle(color = Color.Transparent, fontSize = 0.sp), m.range.first, m.range.first + 2)
+                addStyle(
+                    SpanStyle(fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = TrilogyColors.Secondary),
+                    m.range.first + 2,
+                    m.range.last + 1
+                )
+            }
+            // Stabilo highlight: ==text==
+            Regex("==[^=\\n]+==").findAll(raw).forEach { m ->
+                addStyle(SpanStyle(color = Color.Transparent, fontSize = 0.sp), m.range.first, m.range.first + 2)
+                addStyle(
+                    SpanStyle(background = TrilogyColors.CatatanYellow.copy(alpha = 0.45f), fontWeight = FontWeight.SemiBold),
+                    m.range.first + 2,
+                    m.range.last - 1
+                )
+                addStyle(SpanStyle(color = Color.Transparent, fontSize = 0.sp), m.range.last - 1, m.range.last + 1)
+            }
+            // Bold: **text**
+            Regex("\\*\\*[^*\\n]+\\*\\*").findAll(raw).forEach { m ->
+                addStyle(SpanStyle(color = Color.Transparent, fontSize = 0.sp), m.range.first, m.range.first + 2)
+                addStyle(SpanStyle(fontWeight = FontWeight.Bold), m.range.first + 2, m.range.last - 1)
+                addStyle(SpanStyle(color = Color.Transparent, fontSize = 0.sp), m.range.last - 1, m.range.last + 1)
+            }
+            // Italic: *text* (skip **)
+            Regex("(?<!\\*)\\*[^*\\n]+\\*(?!\\*)").findAll(raw).forEach { m ->
+                addStyle(SpanStyle(color = Color.Transparent, fontSize = 0.sp), m.range.first, m.range.first + 1)
+                addStyle(SpanStyle(fontStyle = FontStyle.Italic), m.range.first + 1, m.range.last)
+                addStyle(SpanStyle(color = Color.Transparent, fontSize = 0.sp), m.range.last, m.range.last + 1)
+            }
+        }
+        return TransformedText(styled, OffsetMapping.Identity)
     }
 }
 
