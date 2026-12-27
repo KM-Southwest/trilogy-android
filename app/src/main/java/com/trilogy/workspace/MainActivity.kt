@@ -42,6 +42,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -149,6 +150,15 @@ private fun CrashRecoveryScreen(
     ) {
         Text("Detail Crash Terakhir", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TrilogyColors.Danger)
         Text("Kirim teks di bawah ini ke chat supaya langsung kuperbaiki 100%:", fontSize = 12.sp, color = TrilogyColors.TextMuted)
+        val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+        val context = LocalContext.current
+        Button(
+            onClick = {
+                clipboard.setText(androidx.compose.ui.text.AnnotatedString(trace))
+                android.widget.Toast.makeText(context, "Log error disalin!", android.widget.Toast.LENGTH_SHORT).show()
+            },
+            colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent)
+        ) { Text("Salin Error") }
         Card(
             colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
             shape = RoundedCornerShape(12.dp),
@@ -315,7 +325,14 @@ fun TrilogyApp(
                         selected = activeTab == tab,
                         onClick = { requestTab(tab) },
                         icon = { Icon(tab.icon, contentDescription = tab.label) },
-                        label = { Text(tab.label, fontSize = 10.sp, maxLines = 1) }
+                        label = { Text(tab.label, fontSize = 10.sp, maxLines = 1) },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = TrilogyColors.TextPrimary,
+                            selectedTextColor = TrilogyColors.Secondary,
+                            indicatorColor = TrilogyColors.Accent,
+                            unselectedIconColor = TrilogyColors.TextMuted,
+                            unselectedTextColor = TrilogyColors.TextMuted
+                        )
                     )
                 }
             }
