@@ -115,6 +115,7 @@ class SupabaseClient(private val store: SecureStore) {
     suspend fun runFullSync(
         repo: LocalRepository,
         passphrase: String,
+        forceFullPull: Boolean = false,
         onProgress: (String) -> Unit = {}
     ): Result<SyncSummary> = withContext(Dispatchers.IO) {
         if (!store.isSignedIn()) return@withContext Result.failure(RuntimeException("Belum login."))
@@ -125,7 +126,9 @@ class SupabaseClient(private val store: SecureStore) {
             for (mod in listOf("planer", "keuangan", "catatan")) {
                 // 1. Push dirty local edits in batches of 100
                 val dirty = repo.dirtyFor(mod)
-                if (dirty.isNotEmpty()) { onProgress("Mengunggah $mod (${dirty.size} data)…") }
+                if (dirty.isNotEmpty()) {
+                    onProgress("Mengunggah $mod (${dirty.size} data)…")
+                }
                 for (chunk in dirty.chunked(100)) {
                     val payloadArr = JSONArray()
                     chunk.forEach { rec ->
@@ -158,11 +161,13 @@ class SupabaseClient(private val store: SecureStore) {
                     totalPushed += chunk.size
                 }
 
-                // 2. Pull remote records & decrypt into local repository
-                onProgress("Menarik data $mod dari cloud…")
+                // 2. Pull remote records incrementally (updated_at > lastSyncIso) & decrypt in parallel
+                val sinceIso = if (forceFullPull) "" else store.lastSyncIso
+                onProgress(if (sinceIso.isNotEmpty()) "Menarik perubahan $mod…" else "Menarik data $mod dari cloud…")
                 val uid = URLEncoder.encode("eq.${store.userId}", "UTF-8")
                 val mk = URLEncoder.encode("eq.$mod", "UTF-8")
-                val (code, text) = request("GET", "/rest/v1/sync_records?user_id=$uid&module_key=$mk&order=updated_at.asc")
+                val sinceParam = if (sinceIso.isNotEmpty()) "&updated_at=${URLEncoder.encode("gt.$sinceIso", "UTF-8")}" else ""
+                val (code, text) = request("GET", "/rest/v1/sync_records?user_id=$uid&module_key=$mk$sinceParam&order=updated_at.asc")
                 if (code !in 200..299) {
                     return@withContext Result.failure(RuntimeException("Gagal tarik $mod (HTTP $code): $text"))
                 }
@@ -211,6 +216,9 @@ class SupabaseClient(private val store: SecureStore) {
                 counts[mod] = decodedList.size
             }
             repo.save()
+            if (errors == 0) {
+                store.lastSyncIso = java.time.Instant.now().toString()
+            }
             Result.success(
                 SyncSummary(
                     planerCount = counts["planer"] ?: 0,
