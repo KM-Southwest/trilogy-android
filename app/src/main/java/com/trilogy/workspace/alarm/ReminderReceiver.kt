@@ -40,5 +40,13 @@ class ReminderReceiver : BroadcastReceiver() {
 
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.notify(notifyId, notification)
+
+        // Auto-reschedule background alarm if plan is recurring
+        val syncId = intent.getStringExtra(AlarmHelper.EXTRA_SYNC_ID) ?: ""
+        val recurrence = intent.getStringExtra(AlarmHelper.EXTRA_RECURRENCE) ?: "Tidak"
+        val rawTarget = intent.getStringExtra(AlarmHelper.EXTRA_TARGET_RAW) ?: ""
+        if (syncId.isNotEmpty() && recurrence != "Tidak" && recurrence.isNotBlank()) {
+            AlarmHelper.scheduleNextRecurring(context, syncId, title, recurrence, rawTarget)
+        }
     }
 }
