@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Home
@@ -38,6 +39,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.NavigationBar
@@ -52,6 +54,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -69,6 +72,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.trilogy.workspace.alarm.AlarmHelper
+import com.trilogy.workspace.alarm.UnifiedReminderScheduler
 import com.trilogy.workspace.cloud.PinSecurity
 import com.trilogy.workspace.cloud.SecureStore
 import com.trilogy.workspace.cloud.SupabaseClient
@@ -140,6 +144,8 @@ private fun CrashRecoveryScreen(
     onDismiss: () -> Unit,
     onResetCache: () -> Unit,
 ) {
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val context = LocalContext.current
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -149,29 +155,24 @@ private fun CrashRecoveryScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text("Detail Crash Terakhir", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TrilogyColors.Danger)
-        Text("Kirim teks di bawah ini ke chat supaya langsung kuperbaiki 100%:", fontSize = 12.sp, color = TrilogyColors.TextMuted)
-        val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-        val context = LocalContext.current
-        Button(
-            onClick = {
-                clipboard.setText(androidx.compose.ui.text.AnnotatedString(trace))
-                android.widget.Toast.makeText(context, "Log error disalin!", android.widget.Toast.LENGTH_SHORT).show()
-            },
-            colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent)
-        ) { Text("Salin Error") }
+        Text("Ketuk 'Salin Error' lalu kirim teksnya ke chat:", fontSize = 12.sp, color = TrilogyColors.TextMuted)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = {
+                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(trace))
+                    android.widget.Toast.makeText(context, "Log error disalin!", android.widget.Toast.LENGTH_SHORT).show()
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent)
+            ) { Text("Salin Error", fontSize = 12.sp) }
+            OutlinedButton(onClick = onResetCache) { Text("Reset Cache", fontSize = 12.sp) }
+            OutlinedButton(onClick = onDismiss) { Text("Lanjut", fontSize = 12.sp) }
+        }
         Card(
             colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
             Text(trace, fontSize = 10.sp, color = TrilogyColors.TextPrimary, modifier = Modifier.padding(12.dp))
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(
-                onClick = onResetCache,
-                colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent)
-            ) { Text("Reset Cache") }
-            OutlinedButton(onClick = onDismiss) { Text("Lanjut Buka") }
         }
     }
 }
@@ -205,9 +206,15 @@ fun TrilogyApp(
     var isLoading by remember { mutableStateOf(false) }
     var showGlobalSearch by remember { mutableStateOf(false) }
     var showModeMenu by remember { mutableStateOf(false) }
+    var showQuickAdd by remember { mutableStateOf(false) }
     var showAuthWarning by remember { mutableStateOf(false) }
     var authWarningMsg by remember { mutableStateOf("") }
     var settingsInitialTab by remember { mutableIntStateOf(0) }
+
+    // Schedule unified daily reminder (Planer + Keuangan) automatically
+    LaunchedEffect(dataRevision) {
+        UnifiedReminderScheduler.scheduleDailySummary(context, repo)
+    }
 
     // Master PIN & Per-Module PIN enforcement (synced from PC)
     var masterUnlocked by remember { mutableStateOf(!PinSecurity.isMasterPinEnabled(repo)) }
@@ -264,6 +271,17 @@ fun TrilogyApp(
 
     Scaffold(
         containerColor = TrilogyColors.BgRoot,
+        floatingActionButton = {
+            if (activeTab == AppTab.HOME) {
+                FloatingActionButton(
+                    onClick = { showQuickAdd = true },
+                    containerColor = TrilogyColors.Accent,
+                    contentColor = TrilogyColors.TextPrimary
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = "Quick Add")
+                }
+            }
+        },
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -355,7 +373,10 @@ fun TrilogyApp(
                     statusMsg = statusMsg,
                     appMode = appMode,
                     onSyncClick = { triggerSync() },
-                    onOpenAccount = { settingsInitialTab = 0; activeTab = AppTab.AKUN },
+                    onOpenAccount = {
+                        settingsInitialTab = 0
+                        activeTab = AppTab.AKUN
+                    },
                     onNavigateModule = { key -> requestModuleByKey(key) }
                 )
 
@@ -395,7 +416,6 @@ fun TrilogyApp(
                     statusMsg = statusMsg,
                     appMode = appMode,
                     themePreset = themePreset,
-
                     initialTab = settingsInitialTab,
                     onModeChanged = { m ->
                         store.appMode = m
@@ -413,24 +433,123 @@ fun TrilogyApp(
         }
     }
 
+    if (showQuickAdd) {
+        var qTab by remember { mutableIntStateOf(0) } // 0=Rencana, 1=Transaksi, 2=Catatan
+        var qTitle by remember { mutableStateOf("") }
+        var qAmount by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showQuickAdd = false },
+            containerColor = TrilogyColors.BgSurface,
+            title = { Text("Quick Add", color = TrilogyColors.TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("Rencana", "Transaksi", "Catatan").forEachIndexed { idx, lbl ->
+                            FilterChip(selected = qTab == idx, onClick = { qTab = idx }, label = { Text(lbl, fontSize = 11.sp) })
+                        }
+                    }
+                    OutlinedTextField(
+                        value = qTitle,
+                        onValueChange = { qTitle = it },
+                        label = { Text(when (qTab) { 0 -> "Judul Rencana"; 1 -> "Nama Transaksi"; else -> "Judul Catatan" }) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (qTab == 1) {
+                        OutlinedTextField(
+                            value = qAmount,
+                            onValueChange = { qAmount = it },
+                            label = { Text("Nominal Pengeluaran (Rp)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = qTitle.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                    onClick = {
+                        val nowStr = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
+                        val nowIso = java.time.Instant.now().toString()
+                        val title = qTitle.trim()
+                        when (qTab) {
+                            0 -> {
+                                val sid = "plan-q-${java.util.UUID.randomUUID().toString().take(10)}"
+                                repo.upsertLocalEdit(
+                                    "planer", "plans", sid,
+                                    org.json.JSONObject().put("sync_id", sid).put("name", title).put("plan_type", "Tugas").put("status", "Not Started").put("progress", 0).put("target_datetime", nowStr.take(10))
+                                )
+                                statusMsg = "Rencana cepat '$title' ditambahkan!"
+                            }
+                            1 -> {
+                                val amt = qAmount.replace(".", "").replace(",", ".").toDoubleOrNull() ?: 0.0
+                                if (amt > 0.0) {
+                                    val sid = "tx-q-${java.util.UUID.randomUUID().toString().take(10)}"
+                                    repo.upsertLocalEdit(
+                                        "keuangan", "transactions", sid,
+                                        org.json.JSONObject().put("tx_type", "expense").put("currency", "Rp").put("amount", amt).put("amount_idr", amt).put("item_name", title).put("account_name", "Belum Ditentukan").put("occurred_at", nowStr).put("created_at", nowStr)
+                                    )
+                                    statusMsg = "Pengeluaran cepat '$title' ditambahkan!"
+                                }
+                            }
+                            else -> {
+                                val sid = "page-q-${java.util.UUID.randomUUID().toString().take(10)}"
+                                val firstNb = repo.list("catatan", "notebooks").firstOrNull()?.syncId ?: ""
+                                val firstNote = repo.list("catatan", "notes").firstOrNull()?.syncId ?: ""
+                                repo.upsertLocalEdit(
+                                    "catatan", "pages", sid,
+                                    org.json.JSONObject().put("uid", sid).put("title", title).put("content", "").put("content_text", "").put("note_uid", firstNote).put("notebook_uid", firstNb).put("updated_at", nowIso)
+                                )
+                                statusMsg = "Catatan cepat '$title' ditambahkan!"
+                            }
+                        }
+                        dataRevision++
+                        showQuickAdd = false
+                    }
+                ) { Text("Tambah") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showQuickAdd = false }) { Text("Batal") }
+            }
+        )
+    }
+
     if (showAuthWarning) {
         AlertDialog(
             onDismissRequest = { showAuthWarning = false },
             containerColor = TrilogyColors.BgSurface,
-            icon = { Icon(Icons.Filled.Warning, contentDescription = "Peringatan", tint = TrilogyColors.Warn) },
-            title = { Text(if (!store.isSignedIn()) "Anda Belum Login" else "Passphrase Belum Diisi", color = TrilogyColors.TextPrimary, fontWeight = FontWeight.Bold) },
-            text = { Text(authWarningMsg, fontSize = 13.sp, color = TrilogyColors.TextMuted) },
+            icon = {
+                Icon(
+                    Icons.Filled.Warning,
+                    contentDescription = "Peringatan",
+                    tint = TrilogyColors.Warn
+                )
+            },
+            title = {
+                Text(
+                    if (!store.isSignedIn()) "Anda Belum Login" else "Passphrase Belum Diisi",
+                    color = TrilogyColors.TextPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(authWarningMsg, fontSize = 13.sp, color = TrilogyColors.TextMuted)
+            },
             confirmButton = {
                 Button(
                     colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
                     onClick = {
                         showAuthWarning = false
-                        settingsInitialTab = 2
+                        settingsInitialTab = 2 // Langsung ke tab Keamanan & Cloud (form login)
                         activeTab = AppTab.AKUN
                     }
                 ) { Text(if (!store.isSignedIn()) "Login Sekarang" else "Isi Passphrase") }
             },
-            dismissButton = { TextButton(onClick = { showAuthWarning = false }) { Text("Nanti") } }
+            dismissButton = {
+                TextButton(onClick = { showAuthWarning = false }) { Text("Nanti") }
+            }
         )
     }
 
