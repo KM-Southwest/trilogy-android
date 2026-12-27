@@ -578,12 +578,12 @@ private fun EntryTab(repo: LocalRepository, revision: Int, onDataChanged: (Strin
                                         .put("amount", amt)
                                         .put("currency", "Rp")
                                         .put("amount_idr", amt)
-                                        .put("category_name", d.optString("category_name", ""))
-                                        .put("account_name", d.optString("account_name", "Belum Ditentukan").ifEmpty { "Belum Ditentukan" })
-                                        .put("target_account_name", d.optString("target_account_name", ""))
-                                        .put("counterparty", d.optString("counterparty", ""))
-                                        .put("item_name", d.optString("name", txType))
-                                        .put("notes", d.optString("notes", ""))
+                                        .put("category_name", cleanOptStr(d, "category_name"))
+                                        .put("account_name", cleanOptStr(d, "account_name").ifEmpty { "Belum Ditentukan" })
+                                        .put("target_account_name", cleanOptStr(d, "target_account_name"))
+                                        .put("counterparty", cleanOptStr(d, "counterparty"))
+                                        .put("item_name", cleanOptStr(d, "name").ifEmpty { txType })
+                                        .put("notes", cleanOptStr(d, "notes"))
                                         .put("occurred_at", nowStr)
                                         .put("created_at", nowStr)
                                     repo.upsertLocalEdit("keuangan", "transactions", sid, obj)
@@ -1221,7 +1221,7 @@ private fun SummaryTab(repo: LocalRepository, revision: Int) {
     val topItems = remember(expenseTxs) {
         val m = mutableMapOf<String, Double>()
         expenseTxs.forEach { r ->
-            val nm = r.data.optString("item_name", r.data.optString("counterparty", "Item")).ifBlank { "Item" }
+            val nm = cleanOptStr(r.data, "item_name").ifEmpty { cleanOptStr(r.data, "counterparty") }.ifEmpty { "Item" }
             m[nm] = (m[nm] ?: 0.0) + r.data.optDouble("amount_idr", r.data.optDouble("amount", 0.0))
         }
         m.entries.sortedByDescending { it.value }.take(5)
@@ -1270,8 +1270,8 @@ private fun SummaryTab(repo: LocalRepository, revision: Int) {
                             topItems = topItems.map { (k, v) -> k to formatIdr(v) },
                             txRows = txs.sortedByDescending { it.data.optString("occurred_at", it.updatedAt) }.map { r ->
                                 val d = r.data
-                                val dt = d.optString("occurred_at", r.updatedAt).take(10)
-                                val nm = d.optString("item_name", d.optString("counterparty", "Item"))
+                                val dt = cleanOptStr(d, "occurred_at").ifEmpty { r.updatedAt }.take(10)
+                                val nm = cleanOptStr(d, "item_name").ifEmpty { cleanOptStr(d, "counterparty") }.ifEmpty { "Item" }
                                 val amt = d.optDouble("amount_idr", d.optDouble("amount", 0.0))
                                 val sign = if (d.optString("tx_type") == "income") "+" else "-"
                                 "$dt · $nm" to "$sign${formatIdr(amt)}"
@@ -1292,8 +1292,8 @@ private fun SummaryTab(repo: LocalRepository, revision: Int) {
         val itemDates = remember(expenseTxs) {
             val map = mutableMapOf<String, Pair<MutableList<String>, Double>>()
             expenseTxs.forEach { r ->
-                val nm = r.data.optString("item_name", r.data.optString("counterparty", "Item")).ifBlank { "Item" }
-                val dt = r.data.optString("occurred_at", r.updatedAt).take(10)
+                val nm = cleanOptStr(r.data, "item_name").ifEmpty { cleanOptStr(r.data, "counterparty") }.ifEmpty { "Item" }
+                val dt = cleanOptStr(r.data, "occurred_at").ifEmpty { r.updatedAt }.take(10)
                 val amt = r.data.optDouble("amount_idr", r.data.optDouble("amount", 0.0))
                 val entry = map.getOrPut(nm) { mutableListOf<String>() to 0.0 }
                 if (dt.length == 10) entry.first.add(dt)
