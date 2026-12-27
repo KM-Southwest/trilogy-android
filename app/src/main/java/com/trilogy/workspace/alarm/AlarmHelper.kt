@@ -23,6 +23,9 @@ object AlarmHelper {
     const val EXTRA_TITLE = "extra_title"
     const val EXTRA_MESSAGE = "extra_message"
     const val EXTRA_NOTIFY_ID = "extra_notify_id"
+    const val EXTRA_SYNC_ID = "extra_sync_id"
+    const val EXTRA_RECURRENCE = "extra_recurrence"
+    const val EXTRA_TARGET_RAW = "extra_target_raw"
 
     private val dtRegex = Regex("^(\\d{4}-\\d{2}-\\d{2})(?:[T ](\\d{2}):(\\d{2}))?")
 
@@ -87,15 +90,22 @@ object AlarmHelper {
 
     /**
      * Jadwalkan notifikasi pengingat lokal via AlarmManager.
+     * Jika `recurrence` adalah Harian/Mingguan/Bulanan, ReminderReceiver akan otomatis
+     * menjadwalkan ulang alarm berikutnya di background tanpa perlu membuka aplikasi.
      */
-    fun scheduleReminder(context: Context, syncId: String, title: String, rawTarget: String?): String {
+    fun scheduleReminder(
+        context: Context,
+        syncId: String,
+        title: String,
+        rawTarget: String?,
+        recurrence: String = "Tidak"
+    ): String {
         ensureChannel(context)
         val (hh, mm, parsedMillis) = parseTarget(rawTarget)
         val now = System.currentTimeMillis()
         val triggerAt = if (parsedMillis != null && parsedMillis > now) {
             parsedMillis
         } else {
-            // Fallback: kalau jam sudah lewat / kosong, ingatkan 5 menit dari sekarang
             now + 5 * 60 * 1000L
         }
         val reqCode = syncId.hashCode() and 0x7FFFFFFF
@@ -103,6 +113,9 @@ object AlarmHelper {
             putExtra(EXTRA_TITLE, title)
             putExtra(EXTRA_MESSAGE, if (!rawTarget.isNullOrBlank()) "Target: ${rawTarget.replace("T", " ").take(16)}" else "Saatnya kerjakan rencana ini!")
             putExtra(EXTRA_NOTIFY_ID, reqCode)
+            putExtra(EXTRA_SYNC_ID, syncId)
+            putExtra(EXTRA_RECURRENCE, recurrence)
+            putExtra(EXTRA_TARGET_RAW, rawTarget ?: "")
         }
         val pi = PendingIntent.getBroadcast(
             context,
@@ -114,10 +127,31 @@ object AlarmHelper {
         am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
         val hhStr = hh.toString().padStart(2, '0')
         val mmStr = mm.toString().padStart(2, '0')
+        val recLabel = if (recurrence != "Tidak" && recurrence.isNotBlank()) " · berulang $recurrence" else ""
         return if (parsedMillis != null && parsedMillis > now) {
-            "Pengingat dijadwalkan ($hhStr:$mmStr)."
+            "Pengingat dijadwalkan ($hhStr:$mmStr)$recLabel."
         } else {
-            "Target sudah lewat — pengingat diset 5 menit lagi."
+            "Target sudah lewat — pengingat diset 5 menit lagi$recLabel."
         }
+    }
+
+    fun scheduleNextRecurring(
+        context: Context,
+        syncId: String,
+        title: String,
+        recurrence: String,
+        rawTarget: String?
+    ) {
+        if (recurrence.isBlank() || recurrence == "Tidak") return
+        val (hh, mm, _) = parseTarget(rawTarget)
+        val baseDate = LocalDate.now()
+        val nextDate = when (recurrence) {
+            "Harian" -> baseDate.plusDays(1)
+            "Mingguan" -> baseDate.plusWeeks(1)
+            "Bulanan" -> baseDate.plusMonths(1)
+            else -> return
+        }
+        val nextTarget = "$nextDate ${hh.toString().padStart(2, '0')}:${mm.toString().padStart(2, '0')}"
+        scheduleReminder(context, syncId, title, nextTarget, recurrence)
     }
 }
