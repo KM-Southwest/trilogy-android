@@ -123,8 +123,14 @@ class MainActivity : ComponentActivity() {
                         },
                         onResetCache = {
                             LocalRepository(context).clearAll()
+                            store.lastSyncIso = ""
                             crashPrefs.edit().remove("last_crash").apply()
                             lastCrash = ""
+                            android.widget.Toast.makeText(
+                                context,
+                                "Data lokal dihapus. Ketuk Sync untuk menarik ulang dari cloud.",
+                                android.widget.Toast.LENGTH_LONG
+                            ).show()
                         }
                     )
                 } else {
@@ -158,19 +164,33 @@ private fun CrashRecoveryScreen(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("Detail Crash Terakhir", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TrilogyColors.Danger)
-        Text("Ketuk 'Salin Error' lalu kirim teksnya ke chat:", fontSize = 12.sp, color = TrilogyColors.TextMuted)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Aplikasi Sebelumnya Berhenti (Crash)", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TrilogyColors.Danger)
+        Text(
+            "Ketuk 'Salin Error' lalu kirim teksnya agar bisa diperbaiki. " +
+                "Pilih 'Coba Buka Lagi' untuk tetap menyimpan data lokal, atau 'Hapus Data Lokal' jika terus crash " +
+                "(data di cloud tetap aman — tinggal Sync ulang setelah terbuka).",
+            fontSize = 12.sp,
+            color = TrilogyColors.TextMuted
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             Button(
                 onClick = {
                     clipboard.setText(androidx.compose.ui.text.AnnotatedString(trace))
                     android.widget.Toast.makeText(context, "Log error disalin!", android.widget.Toast.LENGTH_SHORT).show()
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent)
-            ) { Text("Salin Error", fontSize = 12.sp) }
-            OutlinedButton(onClick = onResetCache) { Text("Reset Cache", fontSize = 12.sp) }
-            OutlinedButton(onClick = onDismiss) { Text("Lanjut", fontSize = 12.sp) }
+                colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                modifier = Modifier.weight(1f)
+            ) { Text("Salin Error", fontSize = 12.sp, maxLines = 1) }
+            OutlinedButton(
+                onClick = onDismiss,
+                modifier = Modifier.weight(1f)
+            ) { Text("Coba Buka Lagi", fontSize = 12.sp, maxLines = 1) }
         }
+        OutlinedButton(
+            onClick = onResetCache,
+            modifier = Modifier.fillMaxWidth(),
+            border = androidx.compose.foundation.BorderStroke(1.dp, TrilogyColors.Danger.copy(alpha = 0.6f))
+        ) { Text("Hapus Data Lokal (Perlu Sync Ulang)", fontSize = 12.sp, color = TrilogyColors.Danger, maxLines = 1) }
         Card(
             colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
             shape = RoundedCornerShape(12.dp),
