@@ -70,6 +70,12 @@ private fun formatIdr(amount: Double): String {
     return "${if (amount < 0) "-" else ""}Rp ${nf.format(abs(amount))}"
 }
 
+private fun cleanOptStr(obj: JSONObject, key: String): String {
+    if (obj.isNull(key)) return ""
+    val v = obj.optString(key, "").trim()
+    return if (v.isBlank() || v == "null") "" else v
+}
+
 /**
  * Rise with Purpose (Keuangan) — 5 tab Native Compose identik dengan desktop PC.
  */
@@ -180,8 +186,8 @@ private fun EntryTab(repo: LocalRepository, revision: Int, onDataChanged: (Strin
         txs.forEach { rec ->
             val d = rec.data
             val amt = d.optDouble("amount_idr", d.optDouble("amount", 0.0))
-            val src = d.optString("account_name", "").ifEmpty { byId[d.optInt("account_id", -1)] ?: "Belum Ditentukan" }
-            val dst = d.optString("target_account_name", "").ifEmpty { byId[d.optInt("target_account_id", -1)] ?: "" }
+            val src = cleanOptStr(d, "account_name").ifEmpty { byId[d.optInt("account_id", -1)] ?: "Belum Ditentukan" }
+            val dst = cleanOptStr(d, "target_account_name").ifEmpty { byId[d.optInt("target_account_id", -1)] ?: "" }
             map[src] = (map[src] ?: 0.0) + when (d.optString("tx_type")) {
                 "income" -> amt
                 "expense" -> -amt
@@ -1055,21 +1061,33 @@ private fun SummaryTab(repo: LocalRepository, revision: Int) {
 
     // --- 1. Aset vs Liabilitas (Kekayaan Bersih) ---
     val accounts = remember(revision) { repo.list("keuangan", "accounts").map { it.data } }
+    val categories = remember(revision) { repo.list("keuangan", "categories").map { it.data } }
+    val catById = remember(categories) {
+        buildMap {
+            categories.forEach { c ->
+                val id = c.optInt("id", -1)
+                val nm = cleanOptStr(c, "name")
+                if (id >= 0 && nm.isNotEmpty()) put(id, nm)
+            }
+        }
+    }
     val debts = remember(revision) { repo.list("keuangan", "debts") }
     val recvs = remember(revision) { repo.list("keuangan", "receivables") }
     val accountBalances = remember(allTxs, accounts) {
         val byId = mutableMapOf<Int, String>()
         val map = linkedMapOf<String, Double>()
         accounts.forEach { a ->
-            val nm = a.optString("name", "")
-            byId[a.optInt("id", -1)] = nm
-            map[nm] = a.optDouble("initial_balance", 0.0)
+            val nm = cleanOptStr(a, "name")
+            if (nm.isNotEmpty()) {
+                byId[a.optInt("id", -1)] = nm
+                map[nm] = a.optDouble("initial_balance", 0.0)
+            }
         }
         allTxs.forEach { rec ->
             val d = rec.data
             val amt = d.optDouble("amount_idr", d.optDouble("amount", 0.0))
-            val src = d.optString("account_name", "").ifEmpty { byId[d.optInt("account_id", -1)] ?: "Belum Ditentukan" }
-            val dst = d.optString("target_account_name", "").ifEmpty { byId[d.optInt("target_account_id", -1)] ?: "" }
+            val src = cleanOptStr(d, "account_name").ifEmpty { byId[d.optInt("account_id", -1)] ?: "Belum Ditentukan" }
+            val dst = cleanOptStr(d, "target_account_name").ifEmpty { byId[d.optInt("target_account_id", -1)] ?: "" }
             val t = d.optString("tx_type", "")
             map[src] = (map[src] ?: 0.0) + when (t) {
                 "income" -> amt
@@ -1137,10 +1155,12 @@ private fun SummaryTab(repo: LocalRepository, revision: Int) {
 
     // --- 3. Breakdown per Kategori (Pengeluaran / Pemasukan) ---
     var catMode by remember { mutableStateOf("expense") }
-    val catBreakdown = remember(txs, catMode) {
+    val catBreakdown = remember(txs, catMode, catById) {
         val map = mutableMapOf<String, Pair<Double, Int>>()
         txs.filter { it.data.optString("tx_type") == catMode }.forEach { r ->
-            val cat = r.data.optString("category_name", "").ifBlank { "Tanpa Kategori" }
+            val cat = cleanOptStr(r.data, "category_name")
+                .ifEmpty { cleanOptStr(r.data, "category") }
+                .ifEmpty { catById[r.data.optInt("category_id", -1)] ?: "Tanpa Kategori" }
             val amt = r.data.optDouble("amount_idr", r.data.optDouble("amount", 0.0))
             val (oldSum, oldCnt) = map[cat] ?: (0.0 to 0)
             map[cat] = (oldSum + amt) to (oldCnt + 1)
