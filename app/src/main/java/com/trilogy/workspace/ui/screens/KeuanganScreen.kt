@@ -2,6 +2,8 @@ package com.trilogy.workspace.ui.screens
 
 import android.content.Intent
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.material3.AlertDialog
@@ -32,10 +34,12 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,6 +56,7 @@ import androidx.compose.ui.unit.sp
 import com.trilogy.workspace.alarm.AlarmHelper
 import com.trilogy.workspace.data.LocalRepository
 import com.trilogy.workspace.ui.theme.TrilogyColors
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.text.NumberFormat
 import java.time.LocalDateTime
@@ -76,6 +81,39 @@ fun KeuanganScreen(
 ) {
     var activeTab by remember { mutableIntStateOf(0) }
     val tabs = listOf("Catat Transaksi", "Komitmen Finansial", "Perencanaan & Budgeting", "Summary Interaktif", "Arsip Audit", "Coming Soon")
+
+    // Auto-run due monthly recurring transactions once per month in background
+    LaunchedEffect(revision) {
+        val currentYm = java.time.LocalDate.now().toString().take(7)
+        val rules = repo.list("keuangan", "recurring_rules")
+        var ran = 0
+        rules.forEach { r ->
+            val d = r.data
+            if (d.optString("last_run_month", "") != currentYm) {
+                val amt = d.optDouble("amount", 0.0)
+                if (amt > 0.0) {
+                    val nowStr = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
+                    val txId = "tx-rec-${UUID.randomUUID().toString().take(10)}"
+                    repo.upsertLocalEdit(
+                        "keuangan", "transactions", txId,
+                        JSONObject()
+                            .put("tx_type", d.optString("tx_type", "expense"))
+                            .put("amount", amt)
+                            .put("amount_idr", amt)
+                            .put("currency", "Rp")
+                            .put("item_name", "${d.optString("name", "Rutin")} (Auto)")
+                            .put("account_name", "Belum Ditentukan")
+                            .put("occurred_at", nowStr)
+                            .put("created_at", nowStr)
+                    )
+                    val upd = JSONObject(d.toString()).put("last_run_month", currentYm)
+                    repo.upsertLocalEdit("keuangan", "recurring_rules", r.syncId, upd)
+                    ran++
+                }
+            }
+        }
+        if (ran > 0) onDataChanged("$ran transaksi berulang otomatis dicatat ($currentYm).")
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Column {
@@ -180,15 +218,30 @@ private fun EntryTab(repo: LocalRepository, revision: Int, onDataChanged: (Strin
                 else -> "Pengeluaran"
             }
             Text("Catat $modeLbl Baru", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-            val defaultFx = mapOf("Rp" to "1", "USD" to "16000", "EUR" to "17400", "SGD" to "12000", "JPY" to "108", "MYR" to "3600")
-            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                defaultFx.forEach { (cur, rateStr) ->
+            val fxScope = rememberCoroutineScope()
+            val fxCtx = LocalContext.current
+            var liveFx by remember { mutableStateOf(mapOf("Rp" to "1", "USD" to "16000", "EUR" to "17400", "SGD" to "12000", "JPY" to "108", "MYR" to "3600")) }
+            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                liveFx.forEach { (cur, rateStr) ->
                     FilterChip(
                         selected = currency == cur,
                         onClick = { currency = cur; fxRate = rateStr },
                         label = { Text(cur, fontSize = 10.sp) }
                     )
                 }
+                OutlinedButton(onClick = {
+                    fxScope.launch {
+                        FxRateFetcher.fetchRatesToIdr().onSuccess { rates ->
+                            val updated = liveFx.toMutableMap()
+                            rates.forEach { (k, v) -> updated[k] = v.toLong().toString() }
+                            liveFx = updated
+                            updated[currency]?.let { fxRate = it }
+                            Toast.makeText(fxCtx, "Kurs live diperbarui!", Toast.LENGTH_SHORT).show()
+                        }.onFailure { err ->
+                            Toast.makeText(fxCtx, "Gagal ambil kurs: ${err.message}", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }) { Text("\u21BB Kurs Live", fontSize = 10.sp) }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
@@ -371,15 +424,28 @@ private fun EntryTab(repo: LocalRepository, revision: Int, onDataChanged: (Strin
         }
     }
 
+    val accountRecords = remember(revision) { repo.list("keuangan", "accounts") }
+    var editingAccount by remember { mutableStateOf<com.trilogy.workspace.data.LocalRecord?>(null) }
+    var showAddAccount by remember { mutableStateOf(false) }
+
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
         shape = RoundedCornerShape(14.dp)
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Saldo Akun Simpanan (Rp)", fontWeight = FontWeight.Bold, color = TrilogyColors.Secondary)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Saldo Akun Simpanan (Rp)", fontWeight = FontWeight.Bold, color = TrilogyColors.Secondary)
+                OutlinedButton(onClick = { showAddAccount = true }) { Text("+ Akun", fontSize = 10.sp) }
+            }
             balances.forEach { (name, bal) ->
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                val accRec = accountRecords.firstOrNull { it.data.optString("name") == name }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { if (accRec != null) editingAccount = accRec },
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
                     Text(name, fontSize = 13.sp, color = TrilogyColors.TextMuted)
                     Text(formatIdr(bal), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (bal < 0) TrilogyColors.Danger else TrilogyColors.TextPrimary)
                 }
@@ -408,6 +474,53 @@ private fun EntryTab(repo: LocalRepository, revision: Int, onDataChanged: (Strin
                 }
             }
         }
+    }
+
+    if (showAddAccount || editingAccount != null) {
+        val target = editingAccount
+        var accName by remember(target?.syncId) { mutableStateOf(target?.data?.optString("name", "") ?: "") }
+        var initBal by remember(target?.syncId) { mutableStateOf(target?.data?.optDouble("initial_balance", 0.0)?.toLong()?.toString() ?: "0") }
+        AlertDialog(
+            onDismissRequest = { showAddAccount = false; editingAccount = null },
+            containerColor = TrilogyColors.BgSurface,
+            title = { Text(if (target == null) "Tambah Akun Simpanan" else "Edit Akun Simpanan", color = TrilogyColors.TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = accName, onValueChange = { accName = it }, label = { Text("Nama Akun (BCA / GoPay / Cash)") }, singleLine = true)
+                    OutlinedTextField(value = initBal, onValueChange = { initBal = it }, label = { Text("Saldo Awal (Rp)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
+                }
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                    onClick = {
+                        val nm = accName.trim()
+                        if (nm.isNotEmpty()) {
+                            val balVal = initBal.replace(".", "").replace(",", ".").toDoubleOrNull() ?: 0.0
+                            val sid = target?.syncId ?: "acc-a-${UUID.randomUUID().toString().take(10)}"
+                            val obj = JSONObject(target?.data?.toString() ?: "{}")
+                                .put("name", nm)
+                                .put("initial_balance", balVal)
+                            repo.upsertLocalEdit("keuangan", "accounts", sid, obj)
+                            showAddAccount = false; editingAccount = null
+                            onDataChanged(if (target == null) "Akun '$nm' ditambahkan." else "Akun '$nm' diperbarui.")
+                        }
+                    }
+                ) { Text("Simpan") }
+            },
+            dismissButton = {
+                Row {
+                    if (target != null) {
+                        TextButton(onClick = {
+                            repo.softDelete("keuangan", "accounts", target.syncId)
+                            showAddAccount = false; editingAccount = null
+                            onDataChanged("Akun dihapus.")
+                        }) { Text("Hapus", color = TrilogyColors.Danger) }
+                    }
+                    TextButton(onClick = { showAddAccount = false; editingAccount = null }) { Text("Batal") }
+                }
+            }
+        )
     }
 
     // Template Transaksi Cepat (mirroring PC right-bottom panel)
@@ -1134,7 +1247,15 @@ private fun SummaryTab(repo: LocalRepository, revision: Int) {
                             avgDaily = formatIdr(avgDaily),
                             avgMonthly = formatIdr(avgMonthly),
                             categories = catBreakdown.map { (k, v) -> "$k (${v.second}x)" to formatIdr(v.first) },
-                            topItems = topItems.map { (k, v) -> k to formatIdr(v) }
+                            topItems = topItems.map { (k, v) -> k to formatIdr(v) },
+                            txRows = txs.sortedByDescending { it.data.optString("occurred_at", it.updatedAt) }.map { r ->
+                                val d = r.data
+                                val dt = d.optString("occurred_at", r.updatedAt).take(10)
+                                val nm = d.optString("item_name", d.optString("counterparty", "Item"))
+                                val amt = d.optDouble("amount_idr", d.optDouble("amount", 0.0))
+                                val sign = if (d.optString("tx_type") == "income") "+" else "-"
+                                "$dt · $nm" to "$sign${formatIdr(amt)}"
+                            }
                         )
                         res.onSuccess { path ->
                             Toast.makeText(context, "PDF tersimpan: $path", Toast.LENGTH_LONG).show()
@@ -1247,7 +1368,23 @@ private fun ComingSoonTab() {
 private fun AuditTab(repo: LocalRepository, revision: Int, onDataChanged: (String) -> Unit) {
     var query by remember { mutableStateOf("") }
     var selectedMonth by remember { mutableStateOf("Semua") }
+    var dateFrom by remember { mutableStateOf("") }
+    var dateTo by remember { mutableStateOf("") }
     var editingTx by remember { mutableStateOf<com.trilogy.workspace.data.LocalRecord?>(null) }
+    val ctx = LocalContext.current
+    val importLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            CsvXlsxImporter.importIntoRepo(ctx, uri, repo)
+                .onSuccess { cnt ->
+                    onDataChanged("Impor berhasil: $cnt transaksi ditambahkan!")
+                }
+                .onFailure { err ->
+                    onDataChanged("Gagal impor: ${err.message}")
+                }
+        }
+    }
 
     val allTxs = remember(revision) {
         repo.list("keuangan", "transactions")
@@ -1260,19 +1397,35 @@ private fun AuditTab(repo: LocalRepository, revision: Int, onDataChanged: (Strin
             .sortedDescending()
             .take(12)
     }
-    val txs = remember(allTxs, query, selectedMonth) {
+    val hasRange = dateFrom.length >= 10 || dateTo.length >= 10
+    val txs = remember(allTxs, query, selectedMonth, dateFrom, dateTo) {
         val q = query.trim().lowercase()
         allTxs.filter {
-            val matchMonth = selectedMonth == "Semua" || it.data.optString("occurred_at", it.updatedAt).startsWith(selectedMonth)
+            val ymd = it.data.optString("occurred_at", it.updatedAt).take(10)
+            val matchDate = if (hasRange) {
+                (dateFrom.length < 10 || ymd >= dateFrom.take(10)) &&
+                    (dateTo.length < 10 || ymd <= dateTo.take(10))
+            } else {
+                selectedMonth == "Semua" || ymd.startsWith(selectedMonth)
+            }
             val matchQuery = q.isEmpty() || "${it.data.optString("item_name")} ${it.data.optString("counterparty")} ${it.data.optString("account_name")}".lowercase().contains(q)
-            matchMonth && matchQuery
+            matchDate && matchQuery
         }
     }
 
-    OutlinedTextField(value = query, onValueChange = { query = it }, label = { Text("Cari transaksi...") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(value = query, onValueChange = { query = it }, label = { Text("Cari transaksi...") }, modifier = Modifier.weight(1f), singleLine = true)
+        OutlinedButton(onClick = { importLauncher.launch(arrayOf("text/csv", "text/*", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")) }) {
+            Text("\u2191 Impor", fontSize = 11.sp)
+        }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(value = dateFrom, onValueChange = { dateFrom = it }, label = { Text("Dari (YYYY-MM-DD)", fontSize = 10.sp) }, modifier = Modifier.weight(1f), singleLine = true)
+        OutlinedTextField(value = dateTo, onValueChange = { dateTo = it }, label = { Text("Sampai (YYYY-MM-DD)", fontSize = 10.sp) }, modifier = Modifier.weight(1f), singleLine = true)
+    }
     Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         months.forEach { m ->
-            FilterChip(selected = selectedMonth == m, onClick = { selectedMonth = m }, label = { Text(m, fontSize = 10.sp) })
+            FilterChip(selected = !hasRange && selectedMonth == m, onClick = { dateFrom = ""; dateTo = ""; selectedMonth = m }, label = { Text(m, fontSize = 10.sp) })
         }
     }
     txs.take(100).forEach { rec ->
