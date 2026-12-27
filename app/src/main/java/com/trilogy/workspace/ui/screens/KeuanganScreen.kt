@@ -448,50 +448,6 @@ private fun EntryTab(repo: LocalRepository, revision: Int, onDataChanged: (Strin
             }
         }
     }
-
-    savingGoalTarget?.let { rec ->
-        var addAmt by remember(rec.syncId) { mutableStateOf("50000") }
-        AlertDialog(
-            onDismissRequest = { savingGoalTarget = null },
-            containerColor = TrilogyColors.BgSurface,
-            title = { Text("Nabung: ${rec.data.optString("name", "Target")}", color = TrilogyColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = addAmt,
-                        onValueChange = { addAmt = it },
-                        label = { Text("Nominal tambahan (Rp)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("50000" to "+50rb", "100000" to "+100rb", "500000" to "+500rb").forEach { (v, lbl) ->
-                            FilterChip(selected = addAmt == v, onClick = { addAmt = v }, label = { Text(lbl, fontSize = 10.sp) })
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
-                    onClick = {
-                        val extra = addAmt.replace(".", "").replace(",", ".").toDoubleOrNull() ?: 0.0
-                        if (extra > 0.0) {
-                            val curVal = rec.data.optDouble("current_saved", 0.0)
-                            val next = JSONObject(rec.data.toString()).put("current_saved", curVal + extra)
-                            repo.upsertLocalEdit("keuangan", "savings_goals", rec.syncId, next)
-                            savingGoalTarget = null
-                            onDataChanged("+${formatIdr(extra)} ditambahkan ke '${rec.data.optString("name")}'!")
-                        }
-                    }
-                ) { Text("Tambahkan") }
-            },
-            dismissButton = {
-                TextButton(onClick = { savingGoalTarget = null }) { Text("Batal") }
-            }
-        )
-    }
 }
 
 @Composable
@@ -597,50 +553,6 @@ private fun CommitmentsTab(repo: LocalRepository, revision: Int, onDataChanged: 
                 }
             }
         }
-    }
-
-    savingGoalTarget?.let { rec ->
-        var addAmt by remember(rec.syncId) { mutableStateOf("50000") }
-        AlertDialog(
-            onDismissRequest = { savingGoalTarget = null },
-            containerColor = TrilogyColors.BgSurface,
-            title = { Text("Nabung: ${rec.data.optString("name", "Target")}", color = TrilogyColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = addAmt,
-                        onValueChange = { addAmt = it },
-                        label = { Text("Nominal tambahan (Rp)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("50000" to "+50rb", "100000" to "+100rb", "500000" to "+500rb").forEach { (v, lbl) ->
-                            FilterChip(selected = addAmt == v, onClick = { addAmt = v }, label = { Text(lbl, fontSize = 10.sp) })
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
-                    onClick = {
-                        val extra = addAmt.replace(".", "").replace(",", ".").toDoubleOrNull() ?: 0.0
-                        if (extra > 0.0) {
-                            val curVal = rec.data.optDouble("current_saved", 0.0)
-                            val next = JSONObject(rec.data.toString()).put("current_saved", curVal + extra)
-                            repo.upsertLocalEdit("keuangan", "savings_goals", rec.syncId, next)
-                            savingGoalTarget = null
-                            onDataChanged("+${formatIdr(extra)} ditambahkan ke '${rec.data.optString("name")}'!")
-                        }
-                    }
-                ) { Text("Tambahkan") }
-            },
-            dismissButton = {
-                TextButton(onClick = { savingGoalTarget = null }) { Text("Batal") }
-            }
-        )
     }
 }
 
