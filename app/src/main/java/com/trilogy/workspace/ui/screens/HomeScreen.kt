@@ -57,6 +57,13 @@ private fun safeDouble(obj: org.json.JSONObject, key: String, fallback: Double =
     return if (v.isFinite()) v else fallback
 }
 
+private fun isTruthy(v: Any?): Boolean = when (v) {
+    is Boolean -> v
+    is Number -> v.toInt() != 0
+    is String -> v == "1" || v.equals("true", ignoreCase = true)
+    else -> false
+}
+
 private fun greetingForNow(): String = when (LocalTime.now().hour) {
     in 4..10 -> "Selamat pagi"
     in 11..14 -> "Selamat siang"
@@ -103,10 +110,7 @@ fun HomeScreen(
 
     val notebooks = remember(revision) { repo.list("catatan", "notebooks") }
     val lockedNbCount = remember(notebooks) {
-        notebooks.count {
-            val v = it.data.opt("is_locked")
-            v == true || v == 1 || v == "1" || v.toString().equals("true", true)
-        }
+        notebooks.count { isTruthy(it.data.opt("is_locked")) }
     }
     val pages = remember(revision) {
         repo.list("catatan", "pages").sortedByDescending { it.updatedAt }
@@ -117,10 +121,7 @@ fun HomeScreen(
         }
     }
     val recentPages = remember(pages) {
-        pages.filter {
-            val lk = it.data.opt("notebook_is_locked")
-            !(lk == true || lk == 1 || lk == "1" || lk.toString().equals("true", true))
-        }.take(5)
+        pages.filter { !isTruthy(it.data.opt("notebook_is_locked")) }.take(5)
     }
     val pendingPush = remember(revision) { repo.countDirty() }
     val todayLabel = remember {
@@ -178,7 +179,7 @@ fun HomeScreen(
         HomeStatCard(
             title = "Keuangan — Rise with Purpose",
             value = formatShortIdr(netBalance),
-            sub = "${txs.size} transaksi · ↑$pendingPush pending sync",
+            sub = "${txs.size} transaksi · \u2191$pendingPush pending sync",
             accent = TrilogyColors.KeuanganOrange,
             onClick = { onNavigateModule("keuangan") }
         )
