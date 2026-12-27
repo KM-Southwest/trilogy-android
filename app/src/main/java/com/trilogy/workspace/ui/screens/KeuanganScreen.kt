@@ -1,6 +1,7 @@
 package com.trilogy.workspace.ui.screens
 
 import android.content.Intent
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.material3.AlertDialog
@@ -654,6 +655,11 @@ private fun PlanningTab(repo: LocalRepository, revision: Int, onDataChanged: (St
 @Composable
 private fun SummaryTab(repo: LocalRepository, revision: Int) {
     var selectedMonth by remember { mutableStateOf("Semua") }
+    var dateFrom by remember { mutableStateOf("") }
+    var dateTo by remember { mutableStateOf("") }
+    var showFormulaDialog by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+
     val allTxs = remember(revision) { repo.list("keuangan", "transactions") }
     val months = remember(allTxs) {
         listOf("Semua") + allTxs.map { it.data.optString("occurred_at", it.updatedAt).take(7) }
@@ -662,9 +668,19 @@ private fun SummaryTab(repo: LocalRepository, revision: Int) {
             .sortedDescending()
             .take(12)
     }
-    val txs = remember(allTxs, selectedMonth) {
-        if (selectedMonth == "Semua") allTxs
-        else allTxs.filter { it.data.optString("occurred_at", it.updatedAt).startsWith(selectedMonth) }
+    val hasCustomRange = dateFrom.length >= 10 || dateTo.length >= 10
+    val periodLabel = if (hasCustomRange) "${dateFrom.ifBlank { "Awal" }} s/d ${dateTo.ifBlank { "Akhir" }}" else selectedMonth
+    val txs = remember(allTxs, selectedMonth, dateFrom, dateTo) {
+        allTxs.filter { r ->
+            val ymd = r.data.optString("occurred_at", r.updatedAt).take(10)
+            if (dateFrom.length >= 10 || dateTo.length >= 10) {
+                val okFrom = dateFrom.length < 10 || ymd >= dateFrom.take(10)
+                val okTo = dateTo.length < 10 || ymd <= dateTo.take(10)
+                okFrom && okTo
+            } else {
+                selectedMonth == "Semua" || ymd.startsWith(selectedMonth)
+            }
+        }
     }
     val income = txs.filter { it.data.optString("tx_type") == "income" }.sumOf { it.data.optDouble("amount_idr", it.data.optDouble("amount", 0.0)) }
     val expense = txs.filter { it.data.optString("tx_type") == "expense" }.sumOf { it.data.optDouble("amount_idr", it.data.optDouble("amount", 0.0)) }
@@ -690,13 +706,35 @@ private fun SummaryTab(repo: LocalRepository, revision: Int) {
 
     Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         months.forEach { m ->
-            FilterChip(selected = selectedMonth == m, onClick = { selectedMonth = m }, label = { Text(m, fontSize = 10.sp) })
+            FilterChip(
+                selected = !hasCustomRange && selectedMonth == m,
+                onClick = { dateFrom = ""; dateTo = ""; selectedMonth = m },
+                label = { Text(m, fontSize = 10.sp) }
+            )
         }
+    }
+
+    // Rentang Tanggal Kustom (Dari - Sampai)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(
+            value = dateFrom,
+            onValueChange = { dateFrom = it },
+            label = { Text("Dari (YYYY-MM-DD)", fontSize = 10.sp) },
+            singleLine = true,
+            modifier = Modifier.weight(1f)
+        )
+        OutlinedTextField(
+            value = dateTo,
+            onValueChange = { dateTo = it },
+            label = { Text("Sampai (YYYY-MM-DD)", fontSize = 10.sp) },
+            singleLine = true,
+            modifier = Modifier.weight(1f)
+        )
     }
 
     Card(colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Ringkasan Pemasukan vs Pengeluaran ($selectedMonth)", fontWeight = FontWeight.Bold, color = TrilogyColors.Secondary)
+            Text("Ringkasan Pemasukan vs Pengeluaran ($periodLabel)", fontWeight = FontWeight.Bold, color = TrilogyColors.Secondary)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
                 Canvas(modifier = Modifier.size(96.dp)) {
                     drawArc(color = TrilogyColors.Danger, startAngle = -90f, sweepAngle = 360f, useCenter = false, style = Stroke(width = 16f, cap = StrokeCap.Round))
@@ -708,28 +746,29 @@ private fun SummaryTab(repo: LocalRepository, revision: Int) {
                     Text("Arus Bersih: ${formatIdr(income - expense)}", color = TrilogyColors.Secondary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 }
             }
-            val context = LocalContext.current
-            OutlinedButton(
-                modifier = Modifier.fillMaxWidth(),
-                onClick = {
-                    val sb = StringBuilder("Tanggal,Tipe,Akun,Item,Nominal\n")
-                    txs.forEach { r ->
-                        val d = r.data
-                        val dt = d.optString("occurred_at", r.updatedAt).take(16)
-                        val ty = d.optString("tx_type", "")
-                        val acc = d.optString("account_name", "").replace(",", " ")
-                        val item = d.optString("item_name", "").replace(",", " ")
-                        val amt = d.optDouble("amount_idr", d.optDouble("amount", 0.0)).toLong()
-                        sb.append("$dt,$ty,$acc,$item,$amt\n")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        val sb = StringBuilder("Tanggal,Tipe,Akun,Item,Nominal\n")
+                        txs.forEach { r ->
+                            val d = r.data
+                            val dt = d.optString("occurred_at", r.updatedAt).take(16)
+                            val ty = d.optString("tx_type", "")
+                            val acc = d.optString("account_name", "").replace(",", " ")
+                            val item = d.optString("item_name", "").replace(",", " ")
+                            val amt = d.optDouble("amount_idr", d.optDouble("amount", 0.0)).toLong()
+                            sb.append("$dt,$ty,$acc,$item,$amt\n")
+                        }
+                        val share = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/csv"
+                            putExtra(Intent.EXTRA_SUBJECT, "Trilogy Keuangan CSV")
+                            putExtra(Intent.EXTRA_TEXT, sb.toString())
+                        }
+                        context.startActivity(Intent.createChooser(share, "Ekspor CSV Transaksi"))
                     }
-                    val share = Intent(Intent.ACTION_SEND).apply {
-                        type = "text/csv"
-                        putExtra(Intent.EXTRA_SUBJECT, "Trilogy Keuangan CSV")
-                        putExtra(Intent.EXTRA_TEXT, sb.toString())
-                    }
-                    context.startActivity(Intent.createChooser(share, "Ekspor CSV Transaksi"))
-                }
-            ) { Text("\u2193 Ekspor CSV (${txs.size} transaksi)", fontSize = 12.sp) }
+                ) { Text("\u2193 CSV (${txs.size})", fontSize = 11.sp) }
+            }
         }
     }
 
@@ -947,7 +986,98 @@ private fun SummaryTab(repo: LocalRepository, revision: Int) {
                     }
                 }
             }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    modifier = Modifier.weight(1f),
+                    onClick = { showFormulaDialog = true }
+                ) { Text("Detail Rumus & Jarak Beli", fontSize = 10.sp) }
+                Button(
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                    onClick = {
+                        val res = SummaryPdfHelper.exportSummaryPdf(
+                            context = context,
+                            periodLabel = periodLabel,
+                            income = formatIdr(income),
+                            expense = formatIdr(expense),
+                            netFlow = formatIdr(income - expense),
+                            netWorth = formatIdr(netWorth),
+                            avgDaily = formatIdr(avgDaily),
+                            avgMonthly = formatIdr(avgMonthly),
+                            categories = catBreakdown.map { (k, v) -> "$k (${v.second}x)" to formatIdr(v.first) },
+                            topItems = topItems.map { (k, v) -> k to formatIdr(v) }
+                        )
+                        res.onSuccess { path ->
+                            Toast.makeText(context, "PDF tersimpan: $path", Toast.LENGTH_LONG).show()
+                        }.onFailure { err ->
+                            Toast.makeText(context, "Gagal ekspor PDF: ${err.message}", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                ) { Text("\u2193 Ekspor PDF", fontSize = 10.sp) }
+            }
         }
+    }
+
+    if (showFormulaDialog) {
+        val itemDates = remember(expenseTxs) {
+            val map = mutableMapOf<String, Pair<MutableList<String>, Double>>()
+            expenseTxs.forEach { r ->
+                val nm = r.data.optString("item_name", r.data.optString("counterparty", "Item")).ifBlank { "Item" }
+                val dt = r.data.optString("occurred_at", r.updatedAt).take(10)
+                val amt = r.data.optDouble("amount_idr", r.data.optDouble("amount", 0.0))
+                val entry = map.getOrPut(nm) { mutableListOf<String>() to 0.0 }
+                if (dt.length == 10) entry.first.add(dt)
+                map[nm] = entry.first to (entry.second + amt)
+            }
+            map.entries.map { (nm, pair) ->
+                val sorted = pair.first.distinct().sorted()
+                val avgGapDays = if (sorted.size > 1) {
+                    var totalGap = 0L
+                    var gaps = 0
+                    for (i in 1 until sorted.size) {
+                        try {
+                            val d1 = java.time.LocalDate.parse(sorted[i - 1])
+                            val d2 = java.time.LocalDate.parse(sorted[i])
+                            totalGap += java.time.temporal.ChronoUnit.DAYS.between(d1, d2)
+                            gaps++
+                        } catch (_: Exception) {
+                        }
+                    }
+                    if (gaps > 0) totalGap.toDouble() / gaps else 0.0
+                } else 0.0
+                Triple(nm, pair.second, pair.first.size to avgGapDays)
+            }.sortedByDescending { it.second }.take(12)
+        }
+        AlertDialog(
+            onDismissRequest = { showFormulaDialog = false },
+            containerColor = TrilogyColors.BgSurface,
+            title = { Text("Detail Rumus & Jarak Beli Ulang", color = TrilogyColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Rata-rata/hari = ${formatIdr(expense)} / $distinctDays hari aktif = ${formatIdr(avgDaily)}/hr\nProyeksi 30 hari = ${formatIdr(avgMonthly)}",
+                        fontSize = 11.sp,
+                        color = TrilogyColors.Secondary
+                    )
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                    if (itemDates.isEmpty()) {
+                        Text("Belum ada data pengeluaran pada periode ini.", fontSize = 11.sp, color = TrilogyColors.TextMuted)
+                    } else {
+                        itemDates.forEach { (nm, totalAmt, meta) ->
+                            val (cnt, gap) = meta
+                            val gapStr = if (gap > 0.0) " · tiap %.1f hr".format(gap) else ""
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("$nm ($cnt\u00D7$gapStr)", fontSize = 11.sp, color = TrilogyColors.TextPrimary, modifier = Modifier.weight(1f))
+                                Text(formatIdr(totalAmt), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = TrilogyColors.KeuanganOrange)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showFormulaDialog = false }) { Text("Tutup") }
+            }
+        )
     }
 }
 
