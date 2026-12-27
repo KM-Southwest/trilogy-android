@@ -1,6 +1,19 @@
 package com.trilogy.workspace.ui.screens
 
+import android.content.ContentValues
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.platform.LocalContext
+import java.io.File
+import java.io.FileOutputStream
+import java.time.LocalDate
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -83,6 +96,8 @@ fun SettingsScreen(
     onThemeChanged: (String) -> Unit,
     onAuthChanged: (Boolean, String, String) -> Unit,
     onSync: () -> Unit,
+    onFullSync: () -> Unit = onSync,
+    onDataChanged: () -> Unit = {},
 ) {
     var activeTab by remember(initialTab) { mutableIntStateOf(initialTab) }
     val tabs = listOf("Umum & Mode", "Tema", "Keamanan & Cloud", "Backup & Sistem")
@@ -135,9 +150,17 @@ fun SettingsScreen(
                 signedIn = signedIn,
                 statusMsg = statusMsg,
                 onAuthChanged = onAuthChanged,
-                onSync = onSync
+                onSync = onSync,
+                onDataChanged = onDataChanged
             )
-            else -> BackupSystemTab(store = store, repo = repo, revision = revision, onSync = onSync)
+            else -> BackupSystemTab(
+                store = store,
+                repo = repo,
+                revision = revision,
+                onSync = onSync,
+                onFullSync = onFullSync,
+                onDataChanged = onDataChanged
+            )
         }
     }
 }
@@ -232,6 +255,7 @@ private fun SecurityCloudTab(
     statusMsg: String,
     onAuthChanged: (Boolean, String, String) -> Unit,
     onSync: () -> Unit,
+    onDataChanged: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     var email by remember { mutableStateOf(store.userEmail) }
@@ -240,54 +264,22 @@ private fun SecurityCloudTab(
     var syncLocked by remember { mutableStateOf(store.syncLockedNotebooks) }
     var showPw by remember { mutableStateOf(false) }
     var showPp by remember { mutableStateOf(false) }
+    var pinEditTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val ctx = LocalContext.current
 
     val masterOn = remember(revision) { PinSecurity.isMasterPinEnabled(repo) }
     val planerPinOn = remember(revision) { PinSecurity.isModulePinEnabled(repo, "planer") }
     val keuanganPinOn = remember(revision) { PinSecurity.isModulePinEnabled(repo, "keuangan") }
     val catatanPinOn = remember(revision) { PinSecurity.isModulePinEnabled(repo, "catatan") }
 
-    val pinCards: @Composable () -> Unit = {
-    // Card 1: Kunci Utama (Master PIN)
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
-        shape = RoundedCornerShape(14.dp)
-    ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("KUNCI UTAMA", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TrilogyColors.TextMuted)
-            PinStatusRow(
-                icon = Icons.Filled.Lock,
-                title = "Master PIN Trilogy",
-                subtitle = "Diatur di PC & otomatis tersinkron ke HP.",
-                enabled = masterOn
-            )
-        }
-    }
-
-    // Card 2: PIN Per Subaplikasi
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
-        shape = RoundedCornerShape(14.dp)
-    ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("PIN PER SUBAPLIKASI", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TrilogyColors.TextMuted)
-            PinStatusRow(Icons.Filled.CheckCircle, "Planer", "Walk the Talk", planerPinOn)
-            PinStatusRow(Icons.Filled.AccountBalanceWallet, "Keuangan", "Rise with Purpose", keuanganPinOn)
-            PinStatusRow(Icons.Filled.Book, "Catatan", "Rebound with Pride · kunci per notebook tetap aktif", catatanPinOn)
-        }
-    }
-
-    }
-
+    // Render Cloud/Login card FIRST when signed out so user immediately sees login form!
     val cloudCard: @Composable () -> Unit = {
-    // Card 3: Cloud Sync & Supabase
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
-        shape = RoundedCornerShape(14.dp)
-    ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
+            shape = RoundedCornerShape(14.dp)
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("CLOUD SYNC & BACKUP (SUPABASE)", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TrilogyColors.TextMuted)
             Text(statusMsg, fontSize = 11.sp, color = TrilogyColors.Secondary)
 
@@ -388,6 +380,92 @@ private fun SecurityCloudTab(
     }
     }
 
+    val pinCards: @Composable () -> Unit = {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
+            shape = RoundedCornerShape(14.dp)
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("KUNCI UTAMA", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TrilogyColors.TextMuted)
+                PinStatusRow(
+                    icon = Icons.Filled.Lock,
+                    title = "Master PIN Trilogy",
+                    subtitle = "Diatur di PC/HP & otomatis tersinkron 2 arah.",
+                    enabled = masterOn,
+                    onClick = { pinEditTarget = "master" to "Master PIN Trilogy" }
+                )
+            }
+        }
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
+            shape = RoundedCornerShape(14.dp)
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("PIN PER SUBAPLIKASI", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TrilogyColors.TextMuted)
+                PinStatusRow(Icons.Filled.CheckCircle, "Planer", "Walk the Talk", planerPinOn) { pinEditTarget = "planer" to "Planer" }
+                PinStatusRow(Icons.Filled.AccountBalanceWallet, "Keuangan", "Rise with Purpose", keuanganPinOn) { pinEditTarget = "keuangan" to "Keuangan" }
+                PinStatusRow(Icons.Filled.Book, "Catatan", "Rebound with Pride · kunci per notebook tetap aktif", catatanPinOn) { pinEditTarget = "catatan" to "Catatan" }
+            }
+        }
+    }
+
+    pinEditTarget?.let { (key, label) ->
+        var newPin by remember(key) { mutableStateOf("") }
+        var showPin by remember(key) { mutableStateOf(false) }
+        val isOn = if (key == "master") masterOn else PinSecurity.isModulePinEnabled(repo, key)
+        AlertDialog(
+            onDismissRequest = { pinEditTarget = null },
+            containerColor = TrilogyColors.BgSurface,
+            title = { Text("Atur $label", color = TrilogyColors.TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Minimal 4 karakter. Otomatis disinkronkan ke PC saat Sync.", fontSize = 11.sp, color = TrilogyColors.TextMuted)
+                    OutlinedTextField(
+                        value = newPin,
+                        onValueChange = { newPin = it },
+                        label = { Text("PIN Baru") },
+                        singleLine = true,
+                        visualTransformation = if (showPin) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showPin = !showPin }) {
+                                Icon(if (showPin) Icons.Filled.VisibilityOff else Icons.Filled.Visibility, contentDescription = "Toggle PIN")
+                            }
+                        }
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = newPin.trim().length >= 4,
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                    onClick = {
+                        if (key == "master") PinSecurity.setMasterPin(repo, newPin.trim())
+                        else PinSecurity.setModulePin(repo, key, newPin.trim())
+                        pinEditTarget = null
+                        onDataChanged()
+                        Toast.makeText(ctx, "$label diaktifkan & siap sync!", Toast.LENGTH_SHORT).show()
+                    }
+                ) { Text("Simpan") }
+            },
+            dismissButton = {
+                Row {
+                    if (isOn) {
+                        TextButton(onClick = {
+                            if (key == "master") PinSecurity.disableMasterPin(repo)
+                            else PinSecurity.disableModulePin(repo, key)
+                            pinEditTarget = null
+                            onDataChanged()
+                            Toast.makeText(ctx, "$label dimatikan.", Toast.LENGTH_SHORT).show()
+                        }) { Text("Matikan", color = TrilogyColors.Danger) }
+                    }
+                    TextButton(onClick = { pinEditTarget = null }) { Text("Batal") }
+                }
+            }
+        )
+    }
+
     if (!signedIn) {
         cloudCard()
         pinCards()
@@ -403,12 +481,31 @@ private fun BackupSystemTab(
     repo: LocalRepository,
     revision: Int,
     onSync: () -> Unit,
+    onFullSync: () -> Unit = onSync,
+    onDataChanged: () -> Unit = {},
 ) {
     val dirtyCount = remember(revision) { repo.countDirty() }
     val plansCount = remember(revision) { repo.list("planer", "plans").size }
     val txCount = remember(revision) { repo.list("keuangan", "transactions").size }
     val pagesCount = remember(revision) { repo.list("catatan", "pages").size }
     var hoursText by remember { mutableStateOf(store.reminderHours.toString()) }
+    var autoSyncBg by remember { mutableStateOf(store.autoSyncOnBackground) }
+    val ctx = LocalContext.current
+
+    val restoreLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                val json = ctx.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
+                val cnt = repo.importJsonString(json)
+                onDataChanged()
+                Toast.makeText(ctx, "Restore berhasil: $cnt record dimuat!", Toast.LENGTH_LONG).show()
+            } catch (e: Exception) {
+                Toast.makeText(ctx, "Gagal restore: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -418,9 +515,16 @@ private fun BackupSystemTab(
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("STATUS DATA LOKAL & SYNC", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TrilogyColors.TextMuted)
             Text("Sync terakhir: ${store.lastSyncAt.ifEmpty { "Belum pernah" }}", fontSize = 12.sp, color = TrilogyColors.TextPrimary)
+            Text("Mode: Incremental Delta Sync (< 1 dtk setelah sync pertama)", fontSize = 10.sp, color = TrilogyColors.Ok)
             Text("Antrean upload (isDirty): $dirtyCount record", fontSize = 12.sp, color = if (dirtyCount > 0) TrilogyColors.Warn else TrilogyColors.Ok)
             Text("Cache lokal: $plansCount rencana · $txCount transaksi · $pagesCount halaman", fontSize = 11.sp, color = TrilogyColors.TextMuted)
-            Spacer(Modifier.height(4.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Auto-Sync Saat Aplikasi Ditutup", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TrilogyColors.TextPrimary)
+                    Text("Otomatis unggah perubahan lokal saat ke background.", fontSize = 10.sp, color = TrilogyColors.TextMuted)
+                }
+                Switch(checked = autoSyncBg, onCheckedChange = { autoSyncBg = it; store.autoSyncOnBackground = it })
+            }
             OutlinedTextField(
                 value = hoursText,
                 onValueChange = { raw ->
@@ -431,11 +535,51 @@ private fun BackupSystemTab(
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true
             )
-            Button(
-                onClick = onSync,
-                modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent)
-            ) { Text("Push & Pull Semua Modul") }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Button(
+                    onClick = onSync,
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent)
+                ) { Text("Delta Sync", fontSize = 12.sp) }
+                OutlinedButton(onClick = onFullSync, modifier = Modifier.weight(1f)) {
+                    Text("Tarik Ulang Semua", fontSize = 11.sp)
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        try {
+                            val bytes = repo.exportJsonString().toByteArray(Charsets.UTF_8)
+                            val fileName = "Trilogy_Snapshot_${LocalDate.now()}.json"
+                            val path = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                val cv = ContentValues().apply {
+                                    put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                                    put(MediaStore.Downloads.MIME_TYPE, "application/json")
+                                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                                }
+                                val uri = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv)
+                                    ?: throw IllegalStateException("Gagal membuat snapshot.")
+                                ctx.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                                "Downloads/$fileName"
+                            } else {
+                                val dir = ctx.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS) ?: ctx.filesDir
+                                val target = File(dir, fileName)
+                                FileOutputStream(target).use { it.write(bytes) }
+                                target.absolutePath
+                            }
+                            store.lastFullBackupMillis = System.currentTimeMillis()
+                            Toast.makeText(ctx, "Backup tersimpan: $path", Toast.LENGTH_LONG).show()
+                        } catch (e: Exception) {
+                            Toast.makeText(ctx, "Gagal backup: ${e.message}", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                ) { Text("Backup Snapshot", fontSize = 11.sp) }
+                OutlinedButton(
+                    modifier = Modifier.weight(1f),
+                    onClick = { restoreLauncher.launch(arrayOf("application/json", "*/*")) }
+                ) { Text("Restore Snapshot", fontSize = 11.sp) }
+            }
         }
     }
 }
@@ -445,10 +589,14 @@ private fun PinStatusRow(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     title: String,
     subtitle: String,
-    enabled: Boolean
+    enabled: Boolean,
+    onClick: () -> Unit = {}
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onClick() }
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
