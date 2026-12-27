@@ -3,6 +3,7 @@ package com.trilogy.workspace.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -55,7 +56,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -69,7 +75,6 @@ import com.trilogy.workspace.data.LocalRepository
 import com.trilogy.workspace.ui.theme.TrilogyColors
 import org.json.JSONArray
 import org.json.JSONObject
-
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -230,11 +235,22 @@ fun PlanerScreen(
     }
 
     editingPlan?.let { rec ->
+        val ctx = LocalContext.current
         EditPlanDialog(
             rec = rec,
             onDismiss = { editingPlan = null },
             onSave = { updated ->
                 repo.upsertLocalEdit("planer", "plans", rec.syncId, updated)
+                val recMode = updated.optString("recurrence", "Tidak")
+                if (recMode != "Tidak" && recMode.isNotBlank()) {
+                    AlarmHelper.scheduleReminder(
+                        ctx,
+                        rec.syncId,
+                        updated.optString("name", "Rencana"),
+                        updated.optString("target_datetime", ""),
+                        recMode
+                    )
+                }
                 editingPlan = null
                 onDataChanged("Rencana '${updated.optString("name")}' diperbarui.")
             },
@@ -369,6 +385,15 @@ private fun ListTab(
 ) {
     var query by remember { mutableStateOf("") }
     var filterMode by remember { mutableStateOf("all") } // all | active | done
+    var typeFilter by remember { mutableStateOf("Semua") }
+    var sortMode by remember { mutableStateOf("Tenggat") } // Tenggat | Prioritas | Progress | A-Z
+
+    fun priorityRank(p: String): Int = when (p) {
+        "Tinggi" -> 0
+        "Sedang" -> 1
+        "Rendah" -> 2
+        else -> 3
+    }
 
     val filtered = plans.filter { rec ->
         val d = rec.data
@@ -378,15 +403,23 @@ private fun ListTab(
             "done" -> isDone
             else -> true
         }
+        val matchType = typeFilter == "Semua" || d.optString("plan_type", "Tanpa Tenggat") == typeFilter
         val q = query.trim().lowercase()
         val matchQuery = q.isEmpty() ||
             d.optString("name", "").lowercase().contains(q) ||
             d.optString("plan_type", "").lowercase().contains(q) ||
             d.optString("description", "").lowercase().contains(q)
-        matchStatus && matchQuery
+        matchStatus && matchType && matchQuery
+    }.let { list ->
+        when (sortMode) {
+            "Prioritas" -> list.sortedWith(compareBy<LocalRecord> { priorityRank(it.data.optString("priority", "Sedang")) }.thenBy { it.data.optString("name", "") })
+            "Progress" -> list.sortedByDescending { it.data.optInt("progress", 0) }
+            "A-Z" -> list.sortedBy { it.data.optString("name", "").lowercase() }
+            else -> list.sortedBy { extractYmd(it.data.optString("target_datetime", "")).ifEmpty { "9999-12-31" } }
+        }
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
@@ -395,7 +428,7 @@ private fun ListTab(
             modifier = Modifier.fillMaxWidth(),
             singleLine = true
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             FilterChip(selected = filterMode == "all", onClick = { filterMode = "all" }, label = { Text("Semua (${plans.size})", fontSize = 11.sp) })
             FilterChip(
                 selected = filterMode == "active",
@@ -407,6 +440,17 @@ private fun ListTab(
                 onClick = { filterMode = "done" },
                 label = { Text("Selesai (${plans.count { it.data.optString("status", "") == "Done" }})", fontSize = 11.sp) }
             )
+        }
+        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("Semua", "Tugas", "Jadwal", "Kebiasaan", "Tanpa Tenggat").forEach { t ->
+                FilterChip(selected = typeFilter == t, onClick = { typeFilter = t }, label = { Text(t, fontSize = 10.sp) })
+            }
+        }
+        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Urut:", fontSize = 10.sp, color = TrilogyColors.TextMuted)
+            listOf("Tenggat", "Prioritas", "Progress", "A-Z").forEach { s ->
+                FilterChip(selected = sortMode == s, onClick = { sortMode = s }, label = { Text(s, fontSize = 10.sp) })
+            }
         }
         if (filtered.isEmpty()) {
             EmptyNote("Tidak ada rencana yang cocok.")
@@ -784,7 +828,8 @@ private fun PlanItemCard(
                     }
                     OutlinedButton(
                         onClick = {
-                            val msg = AlarmHelper.scheduleReminder(context, rec.syncId, title, dt)
+                            val recMode = d.optString("recurrence", "Tidak")
+                            val msg = AlarmHelper.scheduleReminder(context, rec.syncId, title, dt, recMode)
                             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                         }
                     ) {
@@ -827,43 +872,120 @@ private fun KanbanTab(
     }
     val done = plans.filter { it.data.optString("status", "") == "Done" }
 
+    var draggingPlan by remember { mutableStateOf<LocalRecord?>(null) }
+    var dragPosInRoot by remember { mutableStateOf(Offset.Zero) }
+    var hoveredCol by remember { mutableStateOf<String?>(null) }
+    val colBounds = remember { mutableMapOf<String, Rect>() }
+
+    fun colToProgress(colKey: String): Int = when (colKey) {
+        "todo" -> 0
+        "doing" -> 50
+        else -> 100
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(
+            "Tekan & tahan kartu untuk seret (drag & drop) antar kolom, atau pakai tombol cepat:",
+            fontSize = 11.sp,
+            color = TrilogyColors.TextMuted
+        )
         KanbanColumn(
+            colKey = "todo",
             title = "Belum Mulai",
             accent = TrilogyColors.TextMuted,
             items = todo,
-            actionLabel = "Mulai →",
-            onAction = { onProgress(it, 25) }
+            isHovered = hoveredCol == "todo",
+            actionLabel = "Mulai \u2192",
+            onAction = { onProgress(it, 25) },
+            onBoundsChanged = { colBounds["todo"] = it },
+            onDragStart = { rec, rootPt -> draggingPlan = rec; dragPosInRoot = rootPt },
+            onDrag = { delta ->
+                dragPosInRoot += delta
+                hoveredCol = colBounds.entries.firstOrNull { it.value.contains(dragPosInRoot) }?.key
+            },
+            onDragEnd = {
+                val target = hoveredCol
+                val dragged = draggingPlan
+                if (target != null && dragged != null) {
+                    onProgress(dragged, colToProgress(target))
+                }
+                draggingPlan = null
+                hoveredCol = null
+            }
         )
         KanbanColumn(
+            colKey = "doing",
             title = "Sedang Berjalan",
             accent = TrilogyColors.KeuanganOrange,
             items = doing,
-            actionLabel = "Selesai ✓",
-            onAction = { onProgress(it, 100) }
+            isHovered = hoveredCol == "doing",
+            actionLabel = "Selesai \u2713",
+            onAction = { onProgress(it, 100) },
+            onBoundsChanged = { colBounds["doing"] = it },
+            onDragStart = { rec, rootPt -> draggingPlan = rec; dragPosInRoot = rootPt },
+            onDrag = { delta ->
+                dragPosInRoot += delta
+                hoveredCol = colBounds.entries.firstOrNull { it.value.contains(dragPosInRoot) }?.key
+            },
+            onDragEnd = {
+                val target = hoveredCol
+                val dragged = draggingPlan
+                if (target != null && dragged != null) {
+                    onProgress(dragged, colToProgress(target))
+                }
+                draggingPlan = null
+                hoveredCol = null
+            }
         )
         KanbanColumn(
+            colKey = "done",
             title = "Selesai",
             accent = TrilogyColors.Ok,
             items = done,
+            isHovered = hoveredCol == "done",
             actionLabel = "Buka Ulang",
-            onAction = { onProgress(it, 50) }
+            onAction = { onProgress(it, 50) },
+            onBoundsChanged = { colBounds["done"] = it },
+            onDragStart = { rec, rootPt -> draggingPlan = rec; dragPosInRoot = rootPt },
+            onDrag = { delta ->
+                dragPosInRoot += delta
+                hoveredCol = colBounds.entries.firstOrNull { it.value.contains(dragPosInRoot) }?.key
+            },
+            onDragEnd = {
+                val target = hoveredCol
+                val dragged = draggingPlan
+                if (target != null && dragged != null) {
+                    onProgress(dragged, colToProgress(target))
+                }
+                draggingPlan = null
+                hoveredCol = null
+            }
         )
     }
 }
 
 @Composable
 private fun KanbanColumn(
+    colKey: String,
     title: String,
     accent: Color,
     items: List<LocalRecord>,
+    isHovered: Boolean,
     actionLabel: String,
-    onAction: (LocalRecord) -> Unit
+    onAction: (LocalRecord) -> Unit,
+    onBoundsChanged: (Rect) -> Unit,
+    onDragStart: (LocalRecord, Offset) -> Unit,
+    onDrag: (Offset) -> Unit,
+    onDragEnd: () -> Unit
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .onGloballyPositioned { coords -> onBoundsChanged(coords.boundsInRoot()) },
+        colors = CardDefaults.cardColors(
+            containerColor = if (isHovered) accent.copy(alpha = 0.14f) else TrilogyColors.BgSurface
+        ),
+        border = BorderStroke(if (isHovered) 2.dp else 1.dp, if (isHovered) accent else accent.copy(alpha = 0.45f)),
         shape = RoundedCornerShape(14.dp)
     ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -876,13 +998,26 @@ private fun KanbanColumn(
                 Text("${items.size}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TrilogyColors.TextMuted)
             }
             if (items.isEmpty()) {
-                Text("Kosong", fontSize = 11.sp, color = TrilogyColors.TextMuted)
+                Text(if (isHovered) "Lepas di sini…" else "Kosong", fontSize = 11.sp, color = if (isHovered) accent else TrilogyColors.TextMuted)
             } else {
                 items.forEach { rec ->
                     val d = rec.data
+                    var cardOrigin by remember(rec.syncId) { mutableStateOf(Offset.Zero) }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .onGloballyPositioned { coords -> cardOrigin = coords.boundsInRoot().topLeft }
+                            .pointerInput(rec.syncId, colKey) {
+                                detectDragGesturesAfterLongPress(
+                                    onDragStart = { local -> onDragStart(rec, cardOrigin + local) },
+                                    onDrag = { change, dragAmount ->
+                                        change.consume()
+                                        onDrag(dragAmount)
+                                    },
+                                    onDragEnd = { onDragEnd() },
+                                    onDragCancel = { onDragEnd() }
+                                )
+                            }
                             .clip(RoundedCornerShape(10.dp))
                             .background(TrilogyColors.BgCard)
                             .padding(horizontal = 10.dp, vertical = 8.dp),
@@ -927,6 +1062,7 @@ private fun EditPlanDialog(
     var targetDt by remember(rec.syncId) { mutableStateOf(orig.optString("target_datetime", "")) }
     var desc by remember(rec.syncId) { mutableStateOf(orig.optString("description", "")) }
     var recurrence by remember(rec.syncId) { mutableStateOf(orig.optString("recurrence", "Tidak")) }
+    var priority by remember(rec.syncId) { mutableStateOf(orig.optString("priority", "Sedang")) }
     var newSub by remember(rec.syncId) { mutableStateOf("") }
     var subtasks by remember(rec.syncId) {
         val list = mutableListOf<Pair<String, Boolean>>()
@@ -953,6 +1089,12 @@ private fun EditPlanDialog(
                 Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("Tidak", "Harian", "Mingguan", "Bulanan").forEach { r ->
                         FilterChip(selected = recurrence == r, onClick = { recurrence = r }, label = { Text(r, fontSize = 10.sp) })
+                    }
+                }
+                Text("Prioritas:", fontSize = 11.sp, color = TrilogyColors.TextMuted)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("Tinggi", "Sedang", "Rendah").forEach { pr ->
+                        FilterChip(selected = priority == pr, onClick = { priority = pr }, label = { Text(pr, fontSize = 10.sp) })
                     }
                 }
                 Text("Sub-task (${subtasks.count { it.second }}/${subtasks.size}):", fontSize = 11.sp, color = TrilogyColors.Secondary, fontWeight = FontWeight.Bold)
@@ -986,6 +1128,7 @@ private fun EditPlanDialog(
                     next.put("target_datetime", targetDt.trim())
                     next.put("description", desc.trim())
                     next.put("recurrence", recurrence)
+                    next.put("priority", priority)
                     val sArr = JSONArray()
                     subtasks.forEach { (t, d) -> sArr.put(JSONObject().put("title", t).put("done", d)) }
                     next.put("subtasks", sArr)
