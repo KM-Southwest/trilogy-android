@@ -729,7 +729,7 @@ private fun SummaryTab(repo: LocalRepository, revision: Int) {
                     }
                     context.startActivity(Intent.createChooser(share, "Ekspor CSV Transaksi"))
                 }
-            ) { Text("↓ Ekspor CSV (${txs.size} transaksi)", fontSize = 12.sp) }
+            ) { Text("\u2193 Ekspor CSV (${txs.size} transaksi)", fontSize = 12.sp) }
         }
     }
 
@@ -761,8 +761,11 @@ private fun SummaryTab(repo: LocalRepository, revision: Int) {
                     }
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
+                    val mNames = listOf("Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des")
                     monthly.forEach { entry ->
-                        Text(entry.key.takeLast(2), fontSize = 10.sp, color = TrilogyColors.TextMuted)
+                        val yr = entry.key.take(4).takeLast(2)
+                        val mo = entry.key.takeLast(2).toIntOrNull()?.let { mNames.getOrNull(it - 1) } ?: entry.key.takeLast(2)
+                        Text("$mo $yr", fontSize = 10.sp, color = TrilogyColors.TextMuted)
                     }
                 }
             }
