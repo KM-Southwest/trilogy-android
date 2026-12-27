@@ -16,8 +16,26 @@ android {
         versionName = "0.1.0-a1"
     }
 
+    signingConfigs {
+        val ksPath = System.getenv("KEYSTORE_FILE")
+        if (!ksPath.isNullOrBlank() && file(ksPath).exists()) {
+            create("fixed") {
+                storeFile = file(ksPath)
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS")
+                keyPassword = System.getenv("KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
+        debug {
+            val fixed = signingConfigs.findByName("fixed")
+            if (fixed != null) signingConfig = fixed
+        }
         release {
+            val fixed = signingConfigs.findByName("fixed")
+            if (fixed != null) signingConfig = fixed
             isMinifyEnabled = false
         }
     }
