@@ -1,12 +1,24 @@
 package com.trilogy.workspace.ui.screens
 
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -148,6 +160,8 @@ fun CatatanScreen(
     var showNewDialog by remember { mutableStateOf(false) }
     var showGraph by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<Pair<String, LocalRecord>?>(null) } // table to record
+    var lockConfigNotebook by remember { mutableStateOf<LocalRecord?>(null) }
+    var selectedTag by remember { mutableStateOf("Semua") }
 
     // Keep selected items synced after dataRevision changes
     val currentPage = selectedPage?.let { sp -> pages.firstOrNull { it.syncId == sp.syncId } ?: sp }
@@ -287,6 +301,12 @@ fun CatatanScreen(
                         repo.softDelete("catatan", "pages", currentPage.syncId)
                         selectedPage = null
                         onDataChanged("Halaman dihapus (siap sync).")
+                    },
+                    onSaveOtherPage = { otherRec, newBody ->
+                        val next = JSONObject(otherRec.data.toString()).put("content_text", newBody)
+                        if (!next.has("content") || !next.optString("content", "").contains("<")) next.put("content", newBody)
+                        repo.upsertLocalEdit("catatan", "pages", otherRec.syncId, next)
+                        onDataChanged("Halaman pendamping disimpan!")
                     }
                 )
             }
@@ -312,10 +332,29 @@ fun CatatanScreen(
             }
 
             currentNote != null -> {
-                val notePages = pages.filter {
+                val notePagesAll = pages.filter {
                     it.data.optString("note_uid", "") == currentNote.syncId ||
                         (it.data.optString("note_id", "").isNotEmpty() &&
                             it.data.optString("note_id", "") == currentNote.data.optString("id", ""))
+                }
+                val tags = remember(notePagesAll) {
+                    val tagRegex = Regex("#[A-Za-z0-9_]+")
+                    val found = notePagesAll.flatMap { p ->
+                        val raw = p.data.optString("title", "") + " " + p.data.optString("content_text", p.data.optString("content", ""))
+                        tagRegex.findAll(raw).map { it.value.lowercase() }.toList()
+                    }.distinct().sorted()
+                    listOf("Semua") + found
+                }
+                if (tags.size > 1) {
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        tags.forEach { tg ->
+                            FilterChip(selected = selectedTag == tg, onClick = { selectedTag = tg }, label = { Text(tg, fontSize = 10.sp) })
+                        }
+                    }
+                }
+                val notePages = if (selectedTag == "Semua") notePagesAll else notePagesAll.filter { p ->
+                    val raw = (p.data.optString("title", "") + " " + p.data.optString("content_text", p.data.optString("content", ""))).lowercase()
+                    raw.contains(selectedTag)
                 }
                 if (notePages.isEmpty()) {
                     CatatanEmptyCard("Belum ada halaman di kelompok ini. Ketuk '+ Halaman' untuk membuat.")
@@ -436,6 +475,9 @@ fun CatatanScreen(
                                     Text("Sync", fontSize = 10.sp, color = TrilogyColors.Warn, fontWeight = FontWeight.Bold)
                                 }
                                 if (!locked || isUnlocked) {
+                                    IconButton(onClick = { lockConfigNotebook = nb }, modifier = Modifier.size(30.dp)) {
+                                        Icon(Icons.Filled.Lock, contentDescription = "Atur kunci notebook", tint = if (locked) TrilogyColors.Warn else TrilogyColors.TextMuted, modifier = Modifier.size(16.dp))
+                                    }
                                     IconButton(onClick = { renameTarget = "notebooks" to nb }, modifier = Modifier.size(30.dp)) {
                                         Icon(Icons.Filled.Edit, contentDescription = "Rename notebook", tint = TrilogyColors.Secondary, modifier = Modifier.size(16.dp))
                                     }
@@ -514,6 +556,65 @@ fun CatatanScreen(
             },
             dismissButton = {
                 TextButton(onClick = { lockPromptNotebook = null }) { Text("Batal") }
+            }
+        )
+    }
+
+    // Configure / Change / Remove notebook lock password directly on phone
+    lockConfigNotebook?.let { nb ->
+        var newPw by remember(nb.syncId) { mutableStateOf("") }
+        var showPw by remember(nb.syncId) { mutableStateOf(false) }
+        val isCurrentlyLocked = isTruthy(nb.data.opt("is_locked"))
+        AlertDialog(
+            onDismissRequest = { lockConfigNotebook = null },
+            containerColor = TrilogyColors.BgSurface,
+            title = { Text(if (isCurrentlyLocked) "Ubah / Buka Kunci Notebook" else "Kunci Notebook", color = TrilogyColors.TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(nb.data.optString("title", nb.data.optString("name", "Notebook")), fontSize = 12.sp, color = TrilogyColors.Secondary)
+                    OutlinedTextField(
+                        value = newPw,
+                        onValueChange = { newPw = it },
+                        label = { Text("Password Baru") },
+                        singleLine = true,
+                        visualTransformation = if (showPw) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showPw = !showPw }) {
+                                Icon(if (showPw) Icons.Filled.VisibilityOff else Icons.Filled.Visibility, contentDescription = "Toggle password")
+                            }
+                        }
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = newPw.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                    onClick = {
+                        val next = JSONObject(nb.data.toString())
+                            .put("is_locked", 1)
+                            .put("password_hash", sha256Hex(newPw.trim()))
+                        repo.upsertLocalEdit("catatan", "notebooks", nb.syncId, next)
+                        unlockedNotebookIds = unlockedNotebookIds + nb.syncId
+                        lockConfigNotebook = null
+                        onDataChanged("Password notebook diperbarui (siap sync).")
+                    }
+                ) { Text("Simpan Kunci") }
+            },
+            dismissButton = {
+                Row {
+                    if (isCurrentlyLocked) {
+                        TextButton(onClick = {
+                            val next = JSONObject(nb.data.toString())
+                                .put("is_locked", 0)
+                                .put("password_hash", "")
+                            repo.upsertLocalEdit("catatan", "notebooks", nb.syncId, next)
+                            lockConfigNotebook = null
+                            onDataChanged("Kunci notebook dihapus.")
+                        }) { Text("Buka Permanen", color = TrilogyColors.Danger) }
+                    }
+                    TextButton(onClick = { lockConfigNotebook = null }) { Text("Batal") }
+                }
             }
         )
     }
@@ -684,10 +785,21 @@ private fun PageEditorView(
     onAddBlock: (blockType: String, content: String) -> Unit,
     onDeleteBlock: (String) -> Unit,
     onDeletePage: () -> Unit,
+    onSaveOtherPage: (LocalRecord, String) -> Unit,
 ) {
     var title by remember(page.syncId) { mutableStateOf(page.data.optString("title", "")) }
     var body by remember(page.syncId) {
         mutableStateOf(stripHtml(page.data.optString("content_text", page.data.optString("content", ""))))
+    }
+    val undoStack = remember(page.syncId) { mutableStateListOf<String>() }
+    val redoStack = remember(page.syncId) { mutableStateListOf<String>() }
+    fun updateBody(next: String) {
+        if (next != body) {
+            undoStack.add(body)
+            if (undoStack.size > 40) undoStack.removeAt(0)
+            redoStack.clear()
+            body = next
+        }
     }
     var showInk by remember { mutableStateOf(false) }
     var showPdf by remember { mutableStateOf(false) }
@@ -696,6 +808,10 @@ private fun PageEditorView(
     var wysiwyg by remember { mutableStateOf(true) }
     var splitView by remember { mutableStateOf(false) }
     var splitPage by remember { mutableStateOf<LocalRecord?>(otherPages.firstOrNull()) }
+    var editorFontSp by remember { mutableStateOf(13f) }
+    var editorAlign by remember { mutableStateOf(TextAlign.Start) }
+    var editorColor by remember { mutableStateOf(TrilogyColors.TextPrimary) }
+    val ctx = LocalContext.current
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -747,6 +863,46 @@ private fun PageEditorView(
             )
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(enabled = undoStack.isNotEmpty(), onClick = {
+                    redoStack.add(body)
+                    body = undoStack.removeAt(undoStack.lastIndex)
+                }) { Text("Undo", fontSize = 10.sp) }
+                OutlinedButton(enabled = redoStack.isNotEmpty(), onClick = {
+                    undoStack.add(body)
+                    body = redoStack.removeAt(redoStack.lastIndex)
+                }) { Text("Redo", fontSize = 10.sp) }
+                listOf(11f to "S", 13f to "M", 16f to "L").forEach { (sz, lbl) ->
+                    FilterChip(selected = editorFontSp == sz, onClick = { editorFontSp = sz }, label = { Text(lbl, fontSize = 10.sp) })
+                }
+                listOf(TextAlign.Start to "Kiri", TextAlign.Center to "Tengah", TextAlign.End to "Kanan").forEach { (al, lbl) ->
+                    FilterChip(selected = editorAlign == al, onClick = { editorAlign = al }, label = { Text(lbl, fontSize = 10.sp) })
+                }
+                listOf(TrilogyColors.TextPrimary, TrilogyColors.CatatanYellow, TrilogyColors.Ok, TrilogyColors.Danger, TrilogyColors.Secondary).forEach { col ->
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .background(col)
+                            .border(if (editorColor == col) 2.dp else 0.5.dp, if (editorColor == col) TrilogyColors.AccentBright else TrilogyColors.TextMuted, CircleShape)
+                            .clickable { editorColor = col }
+                    )
+                }
+                OutlinedButton(onClick = {
+                    CatatanExportHelper.exportPdf(ctx, title, body)
+                        .onSuccess { Toast.makeText(ctx, "PDF tersimpan: $it", Toast.LENGTH_LONG).show() }
+                        .onFailure { Toast.makeText(ctx, "Gagal PDF: ${it.message}", Toast.LENGTH_SHORT).show() }
+                }) { Text("PDF", fontSize = 10.sp) }
+                OutlinedButton(onClick = {
+                    CatatanExportHelper.exportHtml(ctx, title, body)
+                        .onSuccess { Toast.makeText(ctx, "HTML tersimpan: $it", Toast.LENGTH_LONG).show() }
+                        .onFailure { Toast.makeText(ctx, "Gagal HTML: ${it.message}", Toast.LENGTH_SHORT).show() }
+                }) { Text("HTML", fontSize = 10.sp) }
+            }
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 val snippets = listOf(
@@ -762,7 +918,7 @@ private fun PageEditorView(
                 snippets.forEach { (label, snip) ->
                     FilterChip(
                         selected = false,
-                        onClick = { body = body + snip },
+                        onClick = { updateBody(body + snip) },
                         label = { Text(label, fontSize = 11.sp) }
                     )
                 }
@@ -817,8 +973,9 @@ private fun PageEditorView(
                 val editorField: @Composable (Modifier) -> Unit = { mod ->
                     OutlinedTextField(
                         value = body,
-                        onValueChange = { body = it },
+                        onValueChange = { updateBody(it) },
                         label = { Text(if (wysiwyg) "Isi Catatan (WYSIWYG)" else "Isi Catatan (Raw)") },
+                        textStyle = TextStyle(fontSize = editorFontSp.sp, textAlign = editorAlign, color = editorColor),
                         visualTransformation = if (wysiwyg) remember { WysiwygMarkdownTransformation() } else VisualTransformation.None,
                         modifier = mod.height(260.dp)
                     )
@@ -839,29 +996,28 @@ private fun PageEditorView(
                             }
                         }
                     }
+                    val sp = splitPage ?: otherPages.firstOrNull()
+                    var spBody by remember(sp?.syncId) {
+                        mutableStateOf(stripHtml(sp?.data?.optString("content_text", sp.data.optString("content", "")) ?: ""))
+                    }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         editorField(Modifier.weight(1f))
-                        Card(
-                            modifier = Modifier.weight(1f).height(260.dp),
-                            colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgCard),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            val sp = splitPage ?: otherPages.firstOrNull()
-                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(
-                                    sp?.data?.optString("title", "Halaman 2") ?: "Belum ada halaman lain",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = TrilogyColors.CatatanYellow,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                val spBody = stripHtml(sp?.data?.optString("content_text", sp.data.optString("content", "")) ?: "")
-                                Text(
-                                    renderRichLine(spBody.take(600)),
-                                    fontSize = 11.sp,
-                                    color = TrilogyColors.TextPrimary
-                                )
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            OutlinedTextField(
+                                value = spBody,
+                                onValueChange = { spBody = it },
+                                label = { Text(sp?.data?.optString("title", "Halaman 2")?.take(14) ?: "Kosong", fontSize = 10.sp) },
+                                textStyle = TextStyle(fontSize = editorFontSp.sp, color = TrilogyColors.TextPrimary),
+                                visualTransformation = if (wysiwyg) remember { WysiwygMarkdownTransformation() } else VisualTransformation.None,
+                                enabled = sp != null,
+                                modifier = Modifier.fillMaxWidth().height(216.dp)
+                            )
+                            if (sp != null) {
+                                Button(
+                                    onClick = { onSaveOtherPage(sp, spBody) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent)
+                                ) { Text("Simpan Hal 2", fontSize = 10.sp) }
                             }
                         }
                     }
@@ -909,11 +1065,13 @@ private fun PageEditorView(
                             Icon(Icons.Filled.Delete, contentDescription = "Hapus blok", tint = TrilogyColors.Danger, modifier = Modifier.size(14.dp))
                         }
                     }
-                    if (kind == "table") {
-                        TableGridPreview(rawContent)
-                    } else {
-                        val text = stripHtml(rawContent)
-                        Text(text.take(400).ifEmpty { "(Data blok tersimpan)" }, fontSize = 12.sp, color = TrilogyColors.TextPrimary)
+                    when (kind) {
+                        "table" -> TableGridPreview(rawContent)
+                        "ink", "pdf_ink" -> InkBlockPreview(rawContent)
+                        else -> {
+                            val text = stripHtml(rawContent)
+                            Text(text.take(400).ifEmpty { "(Data blok tersimpan)" }, fontSize = 12.sp, color = TrilogyColors.TextPrimary)
+                        }
                     }
                 }
             }
@@ -949,6 +1107,58 @@ private fun PageEditorView(
                 if (inkJson.isNotEmpty()) onAddBlock("pdf_ink", inkJson)
             }
         )
+    }
+}
+
+@Composable
+private fun InkBlockPreview(jsonStr: String) {
+    val strokes = remember(jsonStr) {
+        val out = mutableListOf<Triple<Color, Float, List<Offset>>>()
+        try {
+            val arr = org.json.JSONArray(jsonStr)
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val ptsArr = o.optJSONArray("points") ?: continue
+                val pts = mutableListOf<Offset>()
+                for (j in 0 until ptsArr.length()) {
+                    val p = ptsArr.optJSONArray(j) ?: continue
+                    pts.add(Offset(p.optDouble(0).toFloat(), p.optDouble(1).toFloat()))
+                }
+                val colHex = o.optString("color", "#FACC15")
+                val parsedCol = try { Color(android.graphics.Color.parseColor(colHex)) } catch (_: Exception) { TrilogyColors.CatatanYellow }
+                val w = o.optDouble("width", 4.0).toFloat()
+                if (pts.isNotEmpty()) out.add(Triple(parsedCol, w, pts))
+            }
+        } catch (_: Exception) {
+        }
+        out
+    }
+    if (strokes.isEmpty()) {
+        Text("(Data coretan tersimpan)", fontSize = 11.sp, color = TrilogyColors.TextMuted)
+        return
+    }
+    Canvas(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(140.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(TrilogyColors.BgInput)
+    ) {
+        val allPts = strokes.flatMap { it.third }
+        val maxX = (allPts.maxOfOrNull { it.x } ?: 1f).coerceAtLeast(1f)
+        val maxY = (allPts.maxOfOrNull { it.y } ?: 1f).coerceAtLeast(1f)
+        val scale = minOf(size.width / maxX, size.height / maxY) * 0.9f
+        strokes.forEach { (col, w, pts) ->
+            if (pts.size < 2) {
+                pts.firstOrNull()?.let { drawCircle(col, (w * scale).coerceAtLeast(2f), Offset(it.x * scale, it.y * scale)) }
+            } else {
+                val path = Path().apply {
+                    moveTo(pts.first().x * scale, pts.first().y * scale)
+                    for (i in 1 until pts.size) lineTo(pts[i].x * scale, pts[i].y * scale)
+                }
+                drawPath(path, col, style = Stroke(width = (w * scale).coerceAtLeast(2f), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            }
+        }
     }
 }
 
