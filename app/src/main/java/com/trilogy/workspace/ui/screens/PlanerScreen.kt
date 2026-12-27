@@ -86,7 +86,7 @@ private val LocalPlanDeleteTrigger = compositionLocalOf<(LocalRecord) -> Unit> {
 private val ymdRegex = Regex("^(\\d{4}-\\d{2}-\\d{2})")
 
 private fun extractYmd(dt: String?): String {
-    if (dt.isNullOrBlank()) return ""
+    if (dt.isNullOrBlank() || dt == "null") return ""
     return ymdRegex.find(dt.trim())?.groupValues?.get(1) ?: ""
 }
 
