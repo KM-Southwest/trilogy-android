@@ -14,9 +14,8 @@ import java.io.FileOutputStream
 import java.time.LocalDate
 
 /**
- * Ekspor Laporan Summary Keuangan ke file PDF asli memakai `android.graphics.pdf.PdfDocument`.
- * Disimpan langsung ke folder `Downloads/Trilogy_Summary_<tanggal>.pdf` (Android 10+)
- * atau app Documents folder (Android 8–9) tanpa butuh FileProvider / izin storage tambahan.
+ * Ekspor Laporan Summary Keuangan Multi-Halaman ke PDF asli (`PdfDocument`).
+ * Otomatis membuat halaman baru saat baris melebihi batas halaman A4.
  */
 object SummaryPdfHelper {
     fun exportSummaryPdf(
@@ -30,86 +29,86 @@ object SummaryPdfHelper {
         avgMonthly: String,
         categories: List<Pair<String, String>>,
         topItems: List<Pair<String, String>>,
+        txRows: List<Pair<String, String>> = emptyList(),
     ): Result<String> {
         return try {
             val doc = PdfDocument()
-            val pageInfo = PdfDocument.PageInfo.Builder(595, 842, 1).create() // A4 portrait (pt)
-            val page = doc.startPage(pageInfo)
-            val c: Canvas = page.canvas
-
             val headerPaint = Paint().apply { color = Color.parseColor("#7E1E3A") }
-            val titlePaint = Paint().apply {
-                color = Color.WHITE
-                textSize = 20f
-                isFakeBoldText = true
-                isAntiAlias = true
-            }
-            val subPaint = Paint().apply {
-                color = Color.parseColor("#F4EEF1")
-                textSize = 11f
-                isAntiAlias = true
-            }
-            val sectionPaint = Paint().apply {
-                color = Color.parseColor("#7E1E3A")
-                textSize = 13f
-                isFakeBoldText = true
-                isAntiAlias = true
-            }
-            val labelPaint = Paint().apply {
-                color = Color.parseColor("#222222")
-                textSize = 11f
-                isAntiAlias = true
-            }
-            val valuePaint = Paint().apply {
-                color = Color.parseColor("#111111")
-                textSize = 11f
-                isFakeBoldText = true
-                textAlign = Paint.Align.RIGHT
-                isAntiAlias = true
-            }
-            val linePaint = Paint().apply {
-                color = Color.parseColor("#DDDDDD")
-                strokeWidth = 1f
+            val titlePaint = Paint().apply { color = Color.WHITE; textSize = 19f; isFakeBoldText = true; isAntiAlias = true }
+            val subPaint = Paint().apply { color = Color.parseColor("#F4EEF1"); textSize = 10.5f; isAntiAlias = true }
+            val sectionPaint = Paint().apply { color = Color.parseColor("#7E1E3A"); textSize = 13f; isFakeBoldText = true; isAntiAlias = true }
+            val labelPaint = Paint().apply { color = Color.parseColor("#222222"); textSize = 10.5f; isAntiAlias = true }
+            val valuePaint = Paint().apply { color = Color.parseColor("#111111"); textSize = 10.5f; isFakeBoldText = true; textAlign = Paint.Align.RIGHT; isAntiAlias = true }
+            val linePaint = Paint().apply { color = Color.parseColor("#DDDDDD"); strokeWidth = 1f }
+            val footerPaint = Paint().apply { color = Color.parseColor("#777777"); textSize = 9f; textAlign = Paint.Align.CENTER; isAntiAlias = true }
+
+            var pageNum = 1
+            var page = doc.startPage(PdfDocument.PageInfo.Builder(595, 842, pageNum).create())
+            var c: Canvas = page.canvas
+            var y = 0f
+
+            fun drawHeader(subtitle: String) {
+                c.drawRect(0f, 0f, 595f, 84f, headerPaint)
+                c.drawText("TRILOGY WORKSPACE — RISE WITH PURPOSE", 36f, 36f, titlePaint)
+                c.drawText(subtitle, 36f, 60f, subPaint)
+                y = 114f
             }
 
-            // Header bar
-            c.drawRect(0f, 0f, 595f, 92f, headerPaint)
-            c.drawText("TRILOGY WORKSPACE — RISE WITH PURPOSE", 36f, 40f, titlePaint)
-            c.drawText("Laporan Summary Keuangan · Periode: $periodLabel · Dicetak: ${LocalDate.now()}", 36f, 66f, subPaint)
+            fun nextPage(subtitle: String) {
+                c.drawText("Halaman $pageNum · Trilogy Workspace", 297.5f, 822f, footerPaint)
+                doc.finishPage(page)
+                pageNum++
+                page = doc.startPage(PdfDocument.PageInfo.Builder(595, 842, pageNum).create())
+                c = page.canvas
+                drawHeader(subtitle)
+            }
 
-            var y = 128f
-            fun row(lbl: String, valStr: String) {
-                if (y > 790f) return
-                c.drawText(lbl, 40f, y, labelPaint)
-                c.drawText(valStr, 555f, y, valuePaint)
+            fun ensureSpace(needed: Float, subtitle: String) {
+                if (y + needed > 795f) nextPage(subtitle)
+            }
+
+            fun section(title: String, subtitle: String) {
+                ensureSpace(44f, subtitle)
+                c.drawText(title, 40f, y, sectionPaint)
+                y += 8f
+                c.drawLine(40f, y, 555f, y, linePaint)
                 y += 18f
             }
 
-            c.drawText("Ringkasan Utama", 40f, y, sectionPaint)
-            y += 10f
-            c.drawLine(40f, y, 555f, y, linePaint)
-            y += 18f
-            row("Total Pemasukan", income)
-            row("Total Pengeluaran", expense)
-            row("Arus Kas Bersih", netFlow)
-            row("Kekayaan Bersih (Net Worth)", netWorth)
-            row("Rata-rata Pengeluaran / Hari Aktif", avgDaily)
-            row("Proyeksi Pengeluaran / Bulan (30 hr)", avgMonthly)
+            fun row(lbl: String, valStr: String, subtitle: String) {
+                ensureSpace(20f, subtitle)
+                c.drawText(lbl.take(58), 40f, y, labelPaint)
+                c.drawText(valStr, 555f, y, valuePaint)
+                y += 17f
+            }
 
-            y += 16f
-            c.drawText("Breakdown per Kategori", 40f, y, sectionPaint)
-            y += 10f
-            c.drawLine(40f, y, 555f, y, linePaint)
-            y += 18f
-            categories.take(12).forEach { (k, v) -> row(k, v) }
+            val p1Sub = "Laporan Summary Keuangan · Periode: $periodLabel · Dicetak: ${LocalDate.now()}"
+            drawHeader(p1Sub)
 
-            y += 16f
-            c.drawText("Top Pengeluaran Terbesar", 40f, y, sectionPaint)
-            y += 10f
-            c.drawLine(40f, y, 555f, y, linePaint)
-            y += 18f
-            topItems.take(10).forEach { (k, v) -> row(k, v) }
+            section("Ringkasan Utama", p1Sub)
+            row("Total Pemasukan", income, p1Sub)
+            row("Total Pengeluaran", expense, p1Sub)
+            row("Arus Kas Bersih", netFlow, p1Sub)
+            row("Kekayaan Bersih (Net Worth)", netWorth, p1Sub)
+            row("Rata-rata Pengeluaran / Hari Aktif", avgDaily, p1Sub)
+            row("Proyeksi Pengeluaran / Bulan (30 hr)", avgMonthly, p1Sub)
 
+            y += 14f
+            section("Breakdown per Kategori", p1Sub)
+            categories.forEach { (k, v) -> row(k, v, p1Sub) }
+
+            y += 14f
+            section("Top Pengeluaran Terbesar", p1Sub)
+            topItems.forEach { (k, v) -> row(k, v, p1Sub) }
+
+            if (txRows.isNotEmpty()) {
+                val txSub = "Lampiran Rincian Transaksi · Periode: $periodLabel"
+                nextPage(txSub)
+                section("Rincian Transaksi (${txRows.size} baris)", txSub)
+                txRows.forEach { (k, v) -> row(k, v, txSub) }
+            }
+
+            c.drawText("Halaman $pageNum · Trilogy Workspace", 297.5f, 822f, footerPaint)
             doc.finishPage(page)
 
             val fileName = "Trilogy_Summary_${LocalDate.now()}.pdf"
@@ -122,12 +121,12 @@ object SummaryPdfHelper {
                 val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
                     ?: throw IllegalStateException("Gagal membuat file di Downloads.")
                 context.contentResolver.openOutputStream(uri)?.use { out -> doc.writeTo(out) }
-                "Downloads/$fileName"
+                "Downloads/$fileName ($pageNum hal)"
             } else {
                 val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS) ?: context.filesDir
                 val target = File(dir, fileName)
                 FileOutputStream(target).use { out -> doc.writeTo(out) }
-                target.absolutePath
+                "${target.absolutePath} ($pageNum hal)"
             }
             doc.close()
             Result.success(savedLocation)
