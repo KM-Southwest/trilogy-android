@@ -34,6 +34,12 @@ import androidx.compose.ui.unit.sp
 import com.trilogy.workspace.data.LocalRepository
 import com.trilogy.workspace.ui.theme.TrilogyColors
 
+private fun safeStr(obj: org.json.JSONObject, key: String, fallback: String = ""): String {
+    if (obj.isNull(key)) return fallback
+    val v = obj.optString(key, fallback).trim()
+    return if (v.isBlank() || v == "null") fallback else v
+}
+
 private data class GlobalHit(
     val moduleKey: String,
     val badge: String,
@@ -66,21 +72,21 @@ fun GlobalSearchDialog(
                         GlobalHit(
                             "planer", "PLANER", TrilogyColors.PlanerRed,
                             name.ifBlank { "Rencana" },
-                            r.data.optString("target_datetime", "").ifBlank { r.data.optString("status", "") }
+                            safeStr(r.data, "target_datetime", safeStr(r.data, "status", ""))
                         )
                     )
                 }
             }
             repo.list("keuangan", "transactions").forEach { r ->
-                val notes = r.data.optString("notes", "")
-                val cat = r.data.optString("category_name", "")
-                val party = r.data.optString("party", "")
+                val notes = safeStr(r.data, "notes", "")
+                val cat = safeStr(r.data, "category_name", "")
+                val party = safeStr(r.data, "party", "")
                 if (notes.lowercase().contains(q) || cat.lowercase().contains(q) || party.lowercase().contains(q)) {
                     add(
                         GlobalHit(
                             "keuangan", "UANG", TrilogyColors.KeuanganOrange,
                             notes.ifBlank { party.ifBlank { cat.ifBlank { "Transaksi" } } },
-                            "${r.data.optString("account_name", "Akun")} · Rp ${r.data.optLong("amount_idr", r.data.optLong("amount", 0L))}"
+                            "${safeStr(r.data, "account_name", "Belum Ditentukan")} · Rp ${r.data.optLong("amount_idr", r.data.optLong("amount", 0L))}"
                         )
                     )
                 }
