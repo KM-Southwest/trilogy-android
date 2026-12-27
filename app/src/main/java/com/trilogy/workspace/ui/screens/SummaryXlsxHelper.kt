@@ -95,20 +95,25 @@ object SummaryXlsxHelper {
             val rows = mutableListOf<List<Any>>(
                 listOf("Tanggal", "Tipe", "Mata Uang", "Nominal Asal", "Kurs ke Rp", "Nominal (IDR)", "Kategori", "Akun", "Item", "Catatan")
             )
+            fun cleanStr(obj: org.json.JSONObject, key: String, fallback: String = ""): String {
+                if (obj.isNull(key)) return fallback
+                val v = obj.optString(key, fallback).trim()
+                return if (v.isBlank() || v == "null") fallback else v
+            }
             txs.forEach { r ->
                 val d = r.data
                 rows.add(
                     listOf(
-                        d.optString("occurred_at", r.updatedAt).take(19),
-                        d.optString("tx_type", ""),
-                        d.optString("currency", "Rp"),
+                        cleanStr(d, "occurred_at", r.updatedAt).take(19),
+                        cleanStr(d, "tx_type", ""),
+                        cleanStr(d, "currency", "Rp"),
                         d.optDouble("amount", 0.0),
                         d.optDouble("fx_rate", 1.0),
                         d.optDouble("amount_idr", d.optDouble("amount", 0.0)),
-                        d.optString("category_name", ""),
-                        d.optString("account_name", "Belum Ditentukan"),
-                        d.optString("item_name", ""),
-                        d.optString("notes", ""),
+                        cleanStr(d, "category_name", ""),
+                        cleanStr(d, "account_name", "Belum Ditentukan"),
+                        cleanStr(d, "item_name", ""),
+                        cleanStr(d, "notes", ""),
                     )
                 )
             }
