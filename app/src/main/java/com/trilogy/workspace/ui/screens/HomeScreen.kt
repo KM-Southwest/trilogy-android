@@ -221,7 +221,7 @@ fun HomeScreen(
                     } else {
                         activePlans.take(5).forEach { rec ->
                             val d = rec.data
-                            val target = d.optString("target_datetime", "").replace("T", " ").take(16)
+                            val target = safeStr(d, "target_datetime", "").replace("T", " ").take(16)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -234,7 +234,7 @@ fun HomeScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        d.optString("name", "(Tanpa judul)"),
+                                        safeStr(d, "name", "(Tanpa judul)"),
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = TrilogyColors.TextPrimary,
@@ -242,7 +242,7 @@ fun HomeScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        if (target.isNotEmpty()) "Target: $target" else d.optString("plan_type", "Tanpa Tenggat"),
+                                        if (target.isNotEmpty()) "Target: $target" else safeStr(d, "plan_type", "Tanpa Tenggat"),
                                         fontSize = 10.sp,
                                         color = TrilogyColors.TextMuted
                                     )
@@ -306,7 +306,7 @@ fun HomeScreen(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TrilogyColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(
-                                        "${d.optString("account_name", "Akun")} · ${d.optString("occurred_at", "").take(10)}",
+                                        "${safeStr(d, "account_name", "Belum Ditentukan")} · ${safeStr(d, "occurred_at", "").take(10)}",
                                         fontSize = 10.sp,
                                         color = TrilogyColors.TextMuted
                                     )
@@ -369,7 +369,7 @@ fun HomeScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        d.optString("title", "Halaman"),
+                                        safeStr(d, "title", "Halaman"),
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = TrilogyColors.TextPrimary,
