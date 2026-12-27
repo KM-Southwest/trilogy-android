@@ -77,6 +77,33 @@ class SecureStore(context: Context) {
         get() = prefs.getInt("reminder_hours", 24)
         set(v) = prefs.edit().putInt("reminder_hours", v.coerceIn(1, 720)).apply()
 
+    var lastSyncIso: String
+        get() = prefs.getString("last_sync_iso", "") ?: ""
+        set(v) = prefs.edit().putString("last_sync_iso", v).apply()
+
+    var lastFullBackupMillis: Long
+        get() = prefs.getLong("last_full_backup_ms", 0L)
+        set(v) = prefs.edit().putLong("last_full_backup_ms", v).apply()
+
+    var snoozeUntilMillis: Long
+        get() = prefs.getLong("snooze_until_ms", 0L)
+        set(v) = prefs.edit().putLong("snooze_until_ms", v).apply()
+
+    var autoSyncOnBackground: Boolean
+        get() = prefs.getBoolean("auto_sync_bg", true)
+        set(v) = prefs.edit().putBoolean("auto_sync_bg", v).apply()
+
+    fun isFullBackupDue(): Boolean {
+        val now = System.currentTimeMillis()
+        if (now < snoozeUntilMillis) return false
+        if (lastFullBackupMillis == 0L) return isSignedIn()
+        return (now - lastFullBackupMillis) >= reminderHours * 3600_000L
+    }
+
+    fun snoozeBackupReminder(hours: Int = 2) {
+        snoozeUntilMillis = System.currentTimeMillis() + hours * 3600_000L
+    }
+
     fun isSignedIn(): Boolean = userId.isNotEmpty() && accessToken.isNotEmpty()
 
     fun clearSession() {
