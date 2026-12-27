@@ -49,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.trilogy.workspace.alarm.AlarmHelper
 import com.trilogy.workspace.data.LocalRepository
 import com.trilogy.workspace.ui.theme.TrilogyColors
 import org.json.JSONObject
@@ -185,6 +186,11 @@ private fun EntryTab(repo: LocalRepository, revision: Int, onDataChanged: (Strin
                 singleLine = true
             )
             if (txMode != "transfer") {
+                val catSuggestions = remember(revision) {
+                    (repo.list("keuangan", "categories").map { it.data.optString("name", "") } +
+                        txs.map { it.data.optString("category_name", "") })
+                        .filter { it.isNotBlank() }.distinct().sorted().take(12)
+                }
                 OutlinedTextField(
                     value = category,
                     onValueChange = { category = it },
@@ -192,6 +198,18 @@ private fun EntryTab(repo: LocalRepository, revision: Int, onDataChanged: (Strin
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true
                 )
+                if (catSuggestions.isNotEmpty()) {
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        catSuggestions.forEach { cName ->
+                            FilterChip(selected = category == cName, onClick = { category = cName }, label = { Text(cName, fontSize = 10.sp) })
+                        }
+                    }
+                }
+            }
+            val accSuggestions = remember(revision) {
+                (accounts.map { it.optString("name", "") } +
+                    txs.map { it.data.optString("account_name", "") })
+                    .filter { it.isNotBlank() && it != "Belum Ditentukan" }.distinct().sorted().take(12)
             }
             OutlinedTextField(
                 value = account,
@@ -200,6 +218,13 @@ private fun EntryTab(repo: LocalRepository, revision: Int, onDataChanged: (Strin
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true
             )
+            if (accSuggestions.isNotEmpty()) {
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    accSuggestions.forEach { aName ->
+                        FilterChip(selected = account == aName, onClick = { account = aName }, label = { Text(aName, fontSize = 10.sp) })
+                    }
+                }
+            }
             if (txMode == "transfer") {
                 OutlinedTextField(
                     value = targetAccount,
@@ -208,6 +233,13 @@ private fun EntryTab(repo: LocalRepository, revision: Int, onDataChanged: (Strin
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true
                 )
+                if (accSuggestions.isNotEmpty()) {
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        accSuggestions.forEach { aName ->
+                            FilterChip(selected = targetAccount == aName, onClick = { targetAccount = aName }, label = { Text(aName, fontSize = 10.sp) })
+                        }
+                    }
+                }
             }
             OutlinedTextField(
                 value = party,
@@ -416,6 +448,50 @@ private fun EntryTab(repo: LocalRepository, revision: Int, onDataChanged: (Strin
             }
         }
     }
+
+    savingGoalTarget?.let { rec ->
+        var addAmt by remember(rec.syncId) { mutableStateOf("50000") }
+        AlertDialog(
+            onDismissRequest = { savingGoalTarget = null },
+            containerColor = TrilogyColors.BgSurface,
+            title = { Text("Nabung: ${rec.data.optString("name", "Target")}", color = TrilogyColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = addAmt,
+                        onValueChange = { addAmt = it },
+                        label = { Text("Nominal tambahan (Rp)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("50000" to "+50rb", "100000" to "+100rb", "500000" to "+500rb").forEach { (v, lbl) ->
+                            FilterChip(selected = addAmt == v, onClick = { addAmt = v }, label = { Text(lbl, fontSize = 10.sp) })
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                    onClick = {
+                        val extra = addAmt.replace(".", "").replace(",", ".").toDoubleOrNull() ?: 0.0
+                        if (extra > 0.0) {
+                            val curVal = rec.data.optDouble("current_saved", 0.0)
+                            val next = JSONObject(rec.data.toString()).put("current_saved", curVal + extra)
+                            repo.upsertLocalEdit("keuangan", "savings_goals", rec.syncId, next)
+                            savingGoalTarget = null
+                            onDataChanged("+${formatIdr(extra)} ditambahkan ke '${rec.data.optString("name")}'!")
+                        }
+                    }
+                ) { Text("Tambahkan") }
+            },
+            dismissButton = {
+                TextButton(onClick = { savingGoalTarget = null }) { Text("Batal") }
+            }
+        )
+    }
 }
 
 @Composable
@@ -453,17 +529,27 @@ private fun CommitmentsTab(repo: LocalRepository, revision: Int, onDataChanged: 
             debts.forEach { r ->
                 val d = r.data
                 val isLunas = d.optString("status", "Aktif") == "Lunas"
+                val dName = d.optString("source_name", "-")
+                val ctx = LocalContext.current
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(d.optString("source_name", "-"), fontWeight = FontWeight.SemiBold)
+                        Text(dName, fontWeight = FontWeight.SemiBold)
                         Text("Cicilan ${formatIdr(d.optDouble("installment_amount", 0.0))}", fontSize = 11.sp, color = TrilogyColors.TextMuted)
                     }
-                    OutlinedButton(onClick = {
-                        val next = JSONObject(d.toString()).put("status", if (isLunas) "Aktif" else "Lunas")
-                        repo.upsertLocalEdit("keuangan", "debts", r.syncId, next)
-                        onDataChanged("Status hutang diperbarui.")
-                    }) {
-                        Text(if (isLunas) "Lunas ✓" else "Tandai Lunas", fontSize = 10.sp, color = if (isLunas) TrilogyColors.Ok else TrilogyColors.Warn)
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (!isLunas) {
+                            OutlinedButton(onClick = {
+                                val msg = AlarmHelper.scheduleReminder(ctx, r.syncId, "Bayar Hutang: $dName", d.optString("due_date", ""))
+                                Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+                            }) { Text("Alarm", fontSize = 10.sp) }
+                        }
+                        OutlinedButton(onClick = {
+                            val next = JSONObject(d.toString()).put("status", if (isLunas) "Aktif" else "Lunas")
+                            repo.upsertLocalEdit("keuangan", "debts", r.syncId, next)
+                            onDataChanged("Status hutang diperbarui.")
+                        }) {
+                            Text(if (isLunas) "Lunas ✓" else "Lunas?", fontSize = 10.sp, color = if (isLunas) TrilogyColors.Ok else TrilogyColors.Warn)
+                        }
                     }
                 }
             }
@@ -512,6 +598,50 @@ private fun CommitmentsTab(repo: LocalRepository, revision: Int, onDataChanged: 
             }
         }
     }
+
+    savingGoalTarget?.let { rec ->
+        var addAmt by remember(rec.syncId) { mutableStateOf("50000") }
+        AlertDialog(
+            onDismissRequest = { savingGoalTarget = null },
+            containerColor = TrilogyColors.BgSurface,
+            title = { Text("Nabung: ${rec.data.optString("name", "Target")}", color = TrilogyColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = addAmt,
+                        onValueChange = { addAmt = it },
+                        label = { Text("Nominal tambahan (Rp)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("50000" to "+50rb", "100000" to "+100rb", "500000" to "+500rb").forEach { (v, lbl) ->
+                            FilterChip(selected = addAmt == v, onClick = { addAmt = v }, label = { Text(lbl, fontSize = 10.sp) })
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                    onClick = {
+                        val extra = addAmt.replace(".", "").replace(",", ".").toDoubleOrNull() ?: 0.0
+                        if (extra > 0.0) {
+                            val curVal = rec.data.optDouble("current_saved", 0.0)
+                            val next = JSONObject(rec.data.toString()).put("current_saved", curVal + extra)
+                            repo.upsertLocalEdit("keuangan", "savings_goals", rec.syncId, next)
+                            savingGoalTarget = null
+                            onDataChanged("+${formatIdr(extra)} ditambahkan ke '${rec.data.optString("name")}'!")
+                        }
+                    }
+                ) { Text("Tambahkan") }
+            },
+            dismissButton = {
+                TextButton(onClick = { savingGoalTarget = null }) { Text("Batal") }
+            }
+        )
+    }
 }
 
 @Composable
@@ -525,6 +655,7 @@ private fun PlanningTab(repo: LocalRepository, revision: Int, onDataChanged: (St
     var pAmt by remember { mutableStateOf("") }
     var rName by remember { mutableStateOf("") }
     var rAmt by remember { mutableStateOf("") }
+    var savingGoalTarget by remember { mutableStateOf<com.trilogy.workspace.data.LocalRecord?>(null) }
 
     Card(colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -557,10 +688,8 @@ private fun PlanningTab(repo: LocalRepository, revision: Int, onDataChanged: (St
                         Text("${(pct * 100).toInt()}%", fontSize = 11.sp, color = TrilogyColors.Secondary)
                         Spacer(Modifier.padding(start = 6.dp))
                         OutlinedButton(onClick = {
-                            val next = JSONObject(d.toString()).put("current_saved", cur + 50_000.0)
-                            repo.upsertLocalEdit("keuangan", "savings_goals", r.syncId, next)
-                            onDataChanged("+Rp 50.000 ditambahkan ke '${d.optString("name")}'!")
-                        }) { Text("+50rb", fontSize = 10.sp) }
+                            savingGoalTarget = r
+                        }) { Text("+ Nabung", fontSize = 10.sp) }
                     }
                     LinearProgressIndicator(progress = { pct }, modifier = Modifier.fillMaxWidth(), color = TrilogyColors.AccentBright)
                     Text("${formatIdr(cur)} / ${formatIdr(tgt)}", fontSize = 11.sp, color = TrilogyColors.TextMuted)
@@ -649,6 +778,50 @@ private fun PlanningTab(repo: LocalRepository, revision: Int, onDataChanged: (St
                 }
             }
         }
+    }
+
+    savingGoalTarget?.let { rec ->
+        var addAmt by remember(rec.syncId) { mutableStateOf("50000") }
+        AlertDialog(
+            onDismissRequest = { savingGoalTarget = null },
+            containerColor = TrilogyColors.BgSurface,
+            title = { Text("Nabung: ${rec.data.optString("name", "Target")}", color = TrilogyColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = addAmt,
+                        onValueChange = { addAmt = it },
+                        label = { Text("Nominal tambahan (Rp)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("50000" to "+50rb", "100000" to "+100rb", "500000" to "+500rb").forEach { (v, lbl) ->
+                            FilterChip(selected = addAmt == v, onClick = { addAmt = v }, label = { Text(lbl, fontSize = 10.sp) })
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                    onClick = {
+                        val extra = addAmt.replace(".", "").replace(",", ".").toDoubleOrNull() ?: 0.0
+                        if (extra > 0.0) {
+                            val curVal = rec.data.optDouble("current_saved", 0.0)
+                            val next = JSONObject(rec.data.toString()).put("current_saved", curVal + extra)
+                            repo.upsertLocalEdit("keuangan", "savings_goals", rec.syncId, next)
+                            savingGoalTarget = null
+                            onDataChanged("+${formatIdr(extra)} ditambahkan ke '${rec.data.optString("name")}'!")
+                        }
+                    }
+                ) { Text("Tambahkan") }
+            },
+            dismissButton = {
+                TextButton(onClick = { savingGoalTarget = null }) { Text("Batal") }
+            }
+        )
     }
 }
 
