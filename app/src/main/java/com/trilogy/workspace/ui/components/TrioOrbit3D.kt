@@ -7,11 +7,15 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -53,6 +57,9 @@ fun TrioOrbit3D(
         label = "orbit_angle"
     )
 
+    var manualYaw by remember { mutableFloatStateOf(0f) }
+    var manualTilt by remember { mutableFloatStateOf(1f) }
+
     val nodes = listOf(
         OrbitNode("planer", TrilogyColors.PlanerRed, 0f),
         OrbitNode("keuangan", TrilogyColors.KeuanganOrange, 2.094395f),
@@ -64,12 +71,19 @@ fun TrioOrbit3D(
             .fillMaxWidth()
             .height(140.dp)
             .pointerInput(Unit) {
+                detectDragGestures { change, dragAmount ->
+                    change.consume()
+                    manualYaw += dragAmount.x * 0.012f
+                    manualTilt = (manualTilt + dragAmount.y * 0.004f).coerceIn(0.45f, 1.85f)
+                }
+            }
+            .pointerInput(Unit) {
                 detectTapGestures { tap ->
-                    val angle = angleState.value
+                    val angle = angleState.value + manualYaw
                     val cx = size.width / 2f
                     val cy = size.height / 2f
                     val rx = (size.width * 0.34f).coerceAtMost(240f)
-                    val ry = (size.height * 0.28f).coerceAtMost(70f)
+                    val ry = ((size.height * 0.28f) * manualTilt).coerceAtMost(95f)
                     val hit = nodes.firstOrNull { n ->
                         val a = angle + n.phase
                         val x = cx + cos(a) * rx
@@ -82,11 +96,11 @@ fun TrioOrbit3D(
                 }
             }
     ) {
-        val angle = angleState.value
+        val angle = angleState.value + manualYaw
         val cx = size.width / 2f
         val cy = size.height / 2f
         val rx = (size.width * 0.34f).coerceAtMost(240f)
-        val ry = (size.height * 0.28f).coerceAtMost(70f)
+        val ry = ((size.height * 0.28f) * manualTilt).coerceAtMost(95f)
 
         // Ambient maroon glow
         drawRect(
