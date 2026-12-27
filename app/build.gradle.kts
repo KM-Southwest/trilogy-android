@@ -9,11 +9,12 @@ android {
     compileSdk = 34
 
     defaultConfig {
+        val runNum = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
         applicationId = "com.trilogy.workspace"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0-a1"
+        versionCode = runNum
+        versionName = "0.1.$runNum"
     }
 
     signingConfigs {
