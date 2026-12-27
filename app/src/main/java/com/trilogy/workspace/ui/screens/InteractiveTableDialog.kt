@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -37,10 +36,11 @@ import com.trilogy.workspace.ui.theme.TrilogyColors
 import org.json.JSONArray
 import org.json.JSONObject
 
-/**
- * Interactive Table Dialog dengan dukungan Edit Sel, + Baris, + Kolom,
- * serta Merge & Unmerge horizontal/sel (kompatibel dengan format `merges` PC).
- */
+private data class TableSnapshot(
+    val cells: List<List<String>>,
+    val merges: Map<String, Pair<Int, Int>>
+)
+
 @Composable
 fun InteractiveTableDialog(
     onDismiss: () -> Unit,
@@ -56,76 +56,132 @@ fun InteractiveTableDialog(
     var selR by remember { mutableIntStateOf(0) }
     var selC by remember { mutableIntStateOf(0) }
     var editText by remember { mutableStateOf(rows[0][0]) }
-    // Merge map: "r,c" -> Pair(rowSpan, colSpan)
     var merges by remember { mutableStateOf(mapOf<String, Pair<Int, Int>>()) }
+    val undoStack = remember { mutableStateListOf<TableSnapshot>() }
+    val redoStack = remember { mutableStateListOf<TableSnapshot>() }
+
+    fun pushUndo() {
+        undoStack.add(TableSnapshot(rows.map { it.toList() }, merges.toMap()))
+        if (undoStack.size > 30) undoStack.removeAt(0)
+        redoStack.clear()
+    }
+
+    fun restore(snap: TableSnapshot) {
+        rows.clear()
+        snap.cells.forEach { r -> rows.add(mutableStateListOf(*r.toTypedArray())) }
+        merges = snap.merges.toMap()
+        selR = selR.coerceIn(0, (rows.size - 1).coerceAtLeast(0))
+        selC = selC.coerceIn(0, ((rows.firstOrNull()?.size ?: 1) - 1).coerceAtLeast(0))
+        editText = rows.getOrNull(selR)?.getOrNull(selC) ?: ""
+    }
 
     fun selectCell(r: Int, c: Int) {
-        selR = r.coerceIn(0, rows.lastIndex)
-        selC = c.coerceIn(0, (rows[selR].lastIndex).coerceAtLeast(0))
-        editText = rows[selR][selC]
+        selR = r.coerceIn(0, (rows.size - 1).coerceAtLeast(0))
+        selC = c.coerceIn(0, ((rows.getOrNull(selR)?.size ?: 1) - 1).coerceAtLeast(0))
+        editText = rows.getOrNull(selR)?.getOrNull(selC) ?: ""
     }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = TrilogyColors.BgSurface,
         title = {
-            Text(
-                "Tabel Interaktif (Merge / Unmerge)",
-                color = TrilogyColors.TextPrimary,
-                fontWeight = FontWeight.Bold,
-                fontSize = 15.sp
-            )
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Tabel Interaktif", color = TrilogyColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(enabled = undoStack.isNotEmpty(), onClick = {
+                        redoStack.add(TableSnapshot(rows.map { it.toList() }, merges.toMap()))
+                        restore(undoStack.removeAt(undoStack.lastIndex))
+                    }) { Text("Undo", fontSize = 11.sp) }
+                    TextButton(enabled = redoStack.isNotEmpty(), onClick = {
+                        undoStack.add(TableSnapshot(rows.map { it.toList() }, merges.toMap()))
+                        restore(redoStack.removeAt(redoStack.lastIndex))
+                    }) { Text("Redo", fontSize = 11.sp) }
+                }
+            }
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     OutlinedButton(onClick = {
+                        pushUndo()
                         val cols = rows.firstOrNull()?.size ?: 3
-                        val newRow = mutableStateListOf<String>()
-                        repeat(cols) { newRow.add("") }
-                        rows.add(newRow)
-                    }) { Text("+ Baris", fontSize = 10.sp) }
+                        rows.add((selR + 1).coerceAtMost(rows.size), mutableStateListOf(*Array(cols) { "" }))
+                    }) { Text("+Baris", fontSize = 10.sp) }
+                    OutlinedButton(enabled = rows.size > 1, onClick = {
+                        pushUndo()
+                        rows.removeAt(selR.coerceIn(0, rows.lastIndex))
+                        selectCell(selR, selC)
+                    }) { Text("-Baris", fontSize = 10.sp) }
                     OutlinedButton(onClick = {
-                        rows.forEach { it.add("") }
-                    }) { Text("+ Kolom", fontSize = 10.sp) }
+                        pushUndo()
+                        val ins = (selC + 1).coerceAtMost(rows.firstOrNull()?.size ?: 0)
+                        rows.forEach { it.add(ins, "") }
+                    }) { Text("+Kol", fontSize = 10.sp) }
+                    OutlinedButton(enabled = (rows.firstOrNull()?.size ?: 1) > 1, onClick = {
+                        pushUndo()
+                        val del = selC.coerceIn(0, (rows.firstOrNull()?.lastIndex ?: 0))
+                        rows.forEach { if (del in it.indices) it.removeAt(del) }
+                        selectCell(selR, selC)
+                    }) { Text("-Kol", fontSize = 10.sp) }
+                }
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     OutlinedButton(onClick = {
                         val key = "$selR,$selC"
-                        val currentCols = rows.firstOrNull()?.size ?: 1
-                        if (selC + 1 < currentCols) {
+                        val colCount = rows.firstOrNull()?.size ?: 1
+                        if (selC + 1 < colCount) {
+                            pushUndo()
                             val (rs, cs) = merges[key] ?: (1 to 1)
-                            val nextCs = (cs + 1).coerceAtMost(currentCols - selC)
-                            merges = merges + (key to (rs to nextCs))
+                            merges = merges + (key to (rs to (cs + 1).coerceAtMost(colCount - selC)))
                         }
-                    }) { Text("⊞ Merge →", fontSize = 10.sp) }
+                    }) { Text("Merge \u2192", fontSize = 10.sp) }
                     OutlinedButton(onClick = {
                         val key = "$selR,$selC"
-                        merges = merges - key
+                        if (selR + 1 < rows.size) {
+                            pushUndo()
+                            val (rs, cs) = merges[key] ?: (1 to 1)
+                            merges = merges + (key to ((rs + 1).coerceAtMost(rows.size - selR) to cs))
+                        }
+                    }) { Text("Merge \u2193", fontSize = 10.sp) }
+                    OutlinedButton(onClick = {
+                        val key = "$selR,$selC"
+                        if (merges.containsKey(key)) {
+                            pushUndo()
+                            merges = merges - key
+                        }
                     }) { Text("Unmerge", fontSize = 10.sp) }
                 }
 
-                // Editable grid
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState())
                         .border(1.dp, TrilogyColors.BgCard, RoundedCornerShape(8.dp))
                 ) {
+                    val hidden = mutableSetOf<String>()
+                    merges.forEach { (k, span) ->
+                        val p = k.split(",")
+                        if (p.size == 2) {
+                            val mr = p[0].toInt(); val mc = p[1].toInt()
+                            for (dr in 0 until span.first) {
+                                for (dc in 0 until span.second) {
+                                    if (dr != 0 || dc != 0) hidden.add("${mr + dr},${mc + dc}")
+                                }
+                            }
+                        }
+                    }
                     rows.forEachIndexed { r, row ->
                         Row {
-                            var c = 0
-                            while (c < row.size) {
-                                val span = merges["$r,$c"]?.second ?: 1
-                                val isSelected = r == selR && c == selC
+                            for (c in row.indices) {
+                                if ("$r,$c" in hidden) continue
+                                val (rs, cs) = merges["$r,$c"] ?: (1 to 1)
+                                val isSel = r == selR && c == selC
                                 val cellC = c
                                 Box(
                                     modifier = Modifier
-                                        .width((88 * span).dp)
+                                        .width((84 * cs).dp)
                                         .background(
                                             when {
-                                                isSelected -> TrilogyColors.Accent.copy(alpha = 0.55f)
+                                                isSel -> TrilogyColors.Accent.copy(alpha = 0.55f)
                                                 r == 0 -> TrilogyColors.BgCard
                                                 else -> TrilogyColors.BgInput
                                             }
@@ -135,27 +191,25 @@ fun InteractiveTableDialog(
                                         .padding(horizontal = 8.dp, vertical = 10.dp),
                                     contentAlignment = Alignment.CenterStart
                                 ) {
+                                    val badge = if (rs > 1 || cs > 1) " [${rs}\u00D7$cs]" else ""
                                     Text(
-                                        row[cellC].ifEmpty { if (r == 0) "Header" else "·" },
+                                        (row[cellC].ifEmpty { if (r == 0) "Header" else "\u00B7" }) + badge,
                                         fontSize = 11.sp,
                                         fontWeight = if (r == 0) FontWeight.Bold else FontWeight.Normal,
                                         color = if (row[cellC].isEmpty()) TrilogyColors.TextMuted else TrilogyColors.TextPrimary
                                     )
                                 }
-                                c += span
                             }
                         }
                     }
                 }
 
-                Spacer(Modifier.padding(top = 2.dp))
                 OutlinedTextField(
                     value = editText,
                     onValueChange = {
+                        if (editText != it) pushUndo()
                         editText = it
-                        if (selR in rows.indices && selC in rows[selR].indices) {
-                            rows[selR][selC] = it
-                        }
+                        if (selR in rows.indices && selC in rows[selR].indices) rows[selR][selC] = it
                     },
                     label = { Text("Edit Sel [Baris ${selR + 1}, Kolom ${selC + 1}]") },
                     modifier = Modifier.fillMaxWidth(),
@@ -175,28 +229,18 @@ fun InteractiveTableDialog(
                     }
                     val mergesArr = JSONArray()
                     merges.forEach { (k, span) ->
-                        val parts = k.split(",")
-                        if (parts.size == 2) {
+                        val p = k.split(",")
+                        if (p.size == 2) {
                             mergesArr.put(
-                                JSONObject()
-                                    .put("row", parts[0].toInt())
-                                    .put("col", parts[1].toInt())
-                                    .put("rowspan", span.first)
-                                    .put("colspan", span.second)
+                                JSONObject().put("row", p[0].toInt()).put("col", p[1].toInt())
+                                    .put("rowspan", span.first).put("colspan", span.second)
                             )
                         }
                     }
-                    val out = JSONObject()
-                        .put("rows", rows.size)
-                        .put("cols", rows.firstOrNull()?.size ?: 0)
-                        .put("cells", dataArr)
-                        .put("merges", mergesArr)
-                    onSave(out.toString())
+                    onSave(JSONObject().put("rows", rows.size).put("cols", rows.firstOrNull()?.size ?: 0).put("cells", dataArr).put("merges", mergesArr).toString())
                 }
             ) { Text("Simpan Tabel") }
         },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Batal") }
-        }
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } }
     )
 }
