@@ -43,7 +43,7 @@ fun TrioOrbit3D(
     modifier: Modifier = Modifier
 ) {
     val transition = rememberInfiniteTransition(label = "trio_orbit")
-    val angle by transition.animateFloat(
+    val angleState = transition.animateFloat(
         initialValue = 0f,
         targetValue = (2f * PI).toFloat(),
         animationSpec = infiniteRepeatable(
@@ -63,8 +63,9 @@ fun TrioOrbit3D(
         modifier = modifier
             .fillMaxWidth()
             .height(140.dp)
-            .pointerInput(angle) {
+            .pointerInput(Unit) {
                 detectTapGestures { tap ->
+                    val angle = angleState.value
                     val cx = size.width / 2f
                     val cy = size.height / 2f
                     val rx = (size.width * 0.34f).coerceAtMost(240f)
@@ -81,6 +82,7 @@ fun TrioOrbit3D(
                 }
             }
     ) {
+        val angle = angleState.value
         val cx = size.width / 2f
         val cy = size.height / 2f
         val rx = (size.width * 0.34f).coerceAtMost(240f)
