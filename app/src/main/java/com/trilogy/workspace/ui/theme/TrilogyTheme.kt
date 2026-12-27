@@ -112,14 +112,20 @@ fun TrilogyTheme(
     val scheme = darkColorScheme(
         primary = preset.accent,
         onPrimary = TrilogyColors.TextPrimary,
+        primaryContainer = preset.accent.copy(alpha = 0.45f),
+        onPrimaryContainer = TrilogyColors.TextPrimary,
         secondary = preset.secondary,
         onSecondary = Color(0xFF181114),
+        secondaryContainer = preset.accent.copy(alpha = 0.38f),
+        onSecondaryContainer = TrilogyColors.TextPrimary,
         background = preset.bgRoot,
         onBackground = TrilogyColors.TextPrimary,
         surface = preset.bgSurface,
         onSurface = TrilogyColors.TextPrimary,
         surfaceVariant = preset.bgCard,
         onSurfaceVariant = TrilogyColors.TextMuted,
+        outline = preset.accent.copy(alpha = 0.45f),
+        outlineVariant = Color(0xFF2B2029),
         error = TrilogyColors.Danger,
     )
     MaterialTheme(
