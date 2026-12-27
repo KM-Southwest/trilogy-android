@@ -54,8 +54,12 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -210,10 +214,29 @@ fun TrilogyApp(
     var showAuthWarning by remember { mutableStateOf(false) }
     var authWarningMsg by remember { mutableStateOf("") }
     var settingsInitialTab by remember { mutableIntStateOf(0) }
+    var showBackupReminder by remember { mutableStateOf(store.isFullBackupDue()) }
 
     // Schedule unified daily reminder (Planer + Keuangan) automatically
     LaunchedEffect(dataRevision) {
         UnifiedReminderScheduler.scheduleDailySummary(context, repo)
+    }
+
+    // Auto-sync silently when app goes to background (ON_STOP) if dirty records exist
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP &&
+                store.autoSyncOnBackground &&
+                store.isSignedIn() &&
+                repo.countDirty() > 0
+            ) {
+                scope.launch {
+                    client.runFullSync(repo, store.passphrase, forceFullPull = false)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     // Master PIN & Per-Module PIN enforcement (synced from PC)
@@ -237,7 +260,7 @@ fun TrilogyApp(
         requestTab(target)
     }
 
-    fun triggerSync() {
+    fun triggerSync(forceFullPull: Boolean = false) {
         if (!store.isSignedIn()) {
             authWarningMsg = "Anda belum login ke akun Supabase. Silakan login terlebih dahulu untuk menyinkronkan data."
             showAuthWarning = true
@@ -250,13 +273,14 @@ fun TrilogyApp(
         }
         scope.launch {
             isLoading = true
-            statusMsg = "Menyinkronkan & mendekripsi data…"
-            val res = client.runFullSync(repo, store.passphrase) { progressText ->
+            statusMsg = if (forceFullPull) "Menarik ulang seluruh data…" else "Sinkronisasi delta cepat…"
+            val res = client.runFullSync(repo, store.passphrase, forceFullPull = forceFullPull) { progressText ->
                 scope.launch { statusMsg = progressText }
             }
             isLoading = false
             res.onSuccess {
                 store.lastSyncAt = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+                store.lastFullBackupMillis = System.currentTimeMillis()
                 dataRevision++
                 statusMsg = if (it.decryptErrors > 0) {
                     "Tersinkron (↑${it.pushedCount}), tapi ${it.decryptErrors} record gagal dekripsi (cek passphrase)."
@@ -427,7 +451,9 @@ fun TrilogyApp(
                         userEmail = email
                         statusMsg = msg
                     },
-                    onSync = { triggerSync() }
+                    onSync = { triggerSync(forceFullPull = false) },
+                    onFullSync = { triggerSync(forceFullPull = true) },
+                    onDataChanged = { dataRevision++ }
                 )
             }
         }
@@ -512,6 +538,36 @@ fun TrilogyApp(
             },
             dismissButton = {
                 TextButton(onClick = { showQuickAdd = false }) { Text("Batal") }
+            }
+        )
+    }
+
+    if (showBackupReminder && signedIn) {
+        AlertDialog(
+            onDismissRequest = { showBackupReminder = false },
+            containerColor = TrilogyColors.BgSurface,
+            title = { Text("Pengingat Backup & Sync", color = TrilogyColors.TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Sudah melewati interval ${store.reminderHours} jam sejak backup/sync terakhir. Ingin sinkronkan sekarang atau tunda?",
+                    fontSize = 12.sp,
+                    color = TrilogyColors.TextMuted
+                )
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                    onClick = {
+                        showBackupReminder = false
+                        triggerSync(forceFullPull = false)
+                    }
+                ) { Text("Backup Sekarang") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    store.snoozeBackupReminder(2)
+                    showBackupReminder = false
+                }) { Text("Tunda 2 Jam") }
             }
         )
     }
