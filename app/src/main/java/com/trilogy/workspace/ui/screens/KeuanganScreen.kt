@@ -75,7 +75,7 @@ fun KeuanganScreen(
     onDataChanged: (String) -> Unit
 ) {
     var activeTab by remember { mutableIntStateOf(0) }
-    val tabs = listOf("Catat Transaksi", "Komitmen Finansial", "Perencanaan & Budgeting", "Summary Interaktif", "Arsip Audit")
+    val tabs = listOf("Catat Transaksi", "Komitmen Finansial", "Perencanaan & Budgeting", "Summary Interaktif", "Arsip Audit", "Coming Soon")
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Column {
@@ -101,7 +101,8 @@ fun KeuanganScreen(
             1 -> CommitmentsTab(repo, revision, onDataChanged)
             2 -> PlanningTab(repo, revision, onDataChanged)
             3 -> SummaryTab(repo, revision)
-            else -> AuditTab(repo, revision, onDataChanged)
+            4 -> AuditTab(repo, revision, onDataChanged)
+            else -> ComingSoonTab()
         }
     }
 }
@@ -110,6 +111,8 @@ fun KeuanganScreen(
 private fun EntryTab(repo: LocalRepository, revision: Int, onDataChanged: (String) -> Unit) {
     var txMode by remember { mutableStateOf("expense") } // income | expense | transfer
     var amount by remember { mutableStateOf("") }
+    var currency by remember { mutableStateOf("Rp") }
+    var fxRate by remember { mutableStateOf("1") }
     var category by remember { mutableStateOf("") }
     var account by remember { mutableStateOf("") }
     var targetAccount by remember { mutableStateOf("") }
@@ -177,14 +180,41 @@ private fun EntryTab(repo: LocalRepository, revision: Int, onDataChanged: (Strin
                 else -> "Pengeluaran"
             }
             Text("Catat $modeLbl Baru", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-            OutlinedTextField(
-                value = amount,
-                onValueChange = { amount = it },
-                label = { Text("Nominal (Rp) *") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true
-            )
+            val defaultFx = mapOf("Rp" to "1", "USD" to "16000", "EUR" to "17400", "SGD" to "12000", "JPY" to "108", "MYR" to "3600")
+            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                defaultFx.forEach { (cur, rateStr) ->
+                    FilterChip(
+                        selected = currency == cur,
+                        onClick = { currency = cur; fxRate = rateStr },
+                        label = { Text(cur, fontSize = 10.sp) }
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = amount,
+                    onValueChange = { amount = it },
+                    label = { Text("Nominal ($currency) *") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.weight(1f),
+                    singleLine = true
+                )
+                if (currency != "Rp") {
+                    OutlinedTextField(
+                        value = fxRate,
+                        onValueChange = { fxRate = it },
+                        label = { Text("Kurs ke Rp") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(0.7f),
+                        singleLine = true
+                    )
+                }
+            }
+            if (currency != "Rp") {
+                val rawAmt = amount.replace(".", "").replace(",", ".").toDoubleOrNull() ?: 0.0
+                val rateNum = fxRate.replace(".", "").replace(",", ".").toDoubleOrNull() ?: 1.0
+                Text("Konversi: ${formatIdr(rawAmt * rateNum)}", fontSize = 11.sp, color = TrilogyColors.Secondary, fontWeight = FontWeight.SemiBold)
+            }
             if (txMode != "transfer") {
                 val catSuggestions = remember(revision) {
                     (repo.list("keuangan", "categories").map { it.data.optString("name", "") } +
@@ -301,13 +331,16 @@ private fun EntryTab(repo: LocalRepository, revision: Int, onDataChanged: (Strin
                             onDataChanged("Nominal wajib lebih dari 0.")
                             return@Button
                         }
+                        val rateNum = if (currency == "Rp") 1.0 else (fxRate.replace(".", "").replace(",", ".").toDoubleOrNull() ?: 1.0).coerceAtLeast(0.01)
+                        val idrVal = valNum * rateNum
                         val nowStr = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
                         val sid = "tx-a-${UUID.randomUUID().toString().take(12)}"
                         val obj = JSONObject()
                             .put("tx_type", txMode)
                             .put("amount", valNum)
-                            .put("currency", "Rp")
-                            .put("amount_idr", valNum)
+                            .put("currency", currency)
+                            .put("fx_rate", rateNum)
+                            .put("amount_idr", idrVal)
                             .put("category_name", category.trim())
                             .put("account_name", account.trim().ifEmpty { "Belum Ditentukan" })
                             .put("target_account_name", targetAccount.trim())
@@ -853,6 +886,17 @@ private fun SummaryTab(repo: LocalRepository, revision: Int) {
                         context.startActivity(Intent.createChooser(share, "Ekspor CSV Transaksi"))
                     }
                 ) { Text("\u2193 CSV (${txs.size})", fontSize = 11.sp) }
+                OutlinedButton(
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        val res = SummaryXlsxHelper.exportTransactionsXlsx(context, txs)
+                        res.onSuccess { path ->
+                            Toast.makeText(context, "Excel tersimpan: $path", Toast.LENGTH_LONG).show()
+                        }.onFailure { err ->
+                            Toast.makeText(context, "Gagal ekspor Excel: ${err.message}", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                ) { Text("\u2193 Excel (.xlsx)", fontSize = 11.sp) }
             }
         }
     }
@@ -1163,6 +1207,39 @@ private fun SummaryTab(repo: LocalRepository, revision: Int) {
                 TextButton(onClick = { showFormulaDialog = false }) { Text("Tutup") }
             }
         )
+    }
+}
+
+@Composable
+private fun ComingSoonTab() {
+    val roadmap = listOf(
+        "Sinkronisasi Kurs Otomatis" to "Ambil nilai tukar real-time USD/EUR/SGD/JPY/MYR ke IDR dari API publik.",
+        "Integrasi Rekening / E-Wallet" to "Deteksi notifikasi transaksi masuk/keluar otomatis (opsional, 100% lokal).",
+        "Anggaran Pintar & Prediksi" to "Peringatan saat pengeluaran kategori mendekati batas anggaran bulanan.",
+        "Rekonsiliasi Backup Excel" to "Impor ulang file .xlsx langsung dari HP ke Riwayat Transaksi."
+    )
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
+        border = BorderStroke(1.dp, TrilogyColors.Accent.copy(alpha = 0.45f)),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("COMING SOON · RISE WITH PURPOSE", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = TrilogyColors.Secondary)
+            Text("Rencana pengembangan fitur masa depan (selaras dengan tab Coming Soon di PC .exe).", fontSize = 11.sp, color = TrilogyColors.TextMuted)
+            roadmap.forEach { (title, desc) ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgCard),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(title, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = TrilogyColors.TextPrimary)
+                        Text(desc, fontSize = 11.sp, color = TrilogyColors.TextMuted)
+                    }
+                }
+            }
+        }
     }
 }
 
