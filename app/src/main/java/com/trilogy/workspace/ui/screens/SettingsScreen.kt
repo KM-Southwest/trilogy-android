@@ -38,6 +38,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -85,6 +86,15 @@ fun SettingsScreen(
 ) {
     var activeTab by remember(initialTab) { mutableIntStateOf(initialTab) }
     val tabs = listOf("Umum & Mode", "Tema", "Keamanan & Cloud", "Backup & Sistem")
+    val tabScroll = rememberScrollState()
+
+    LaunchedEffect(activeTab) {
+        if (activeTab >= 2) {
+            tabScroll.animateScrollTo(tabScroll.maxValue)
+        } else {
+            tabScroll.animateScrollTo(0)
+        }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Column {
@@ -102,7 +112,7 @@ fun SettingsScreen(
         }
 
         Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            modifier = Modifier.horizontalScroll(tabScroll),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             tabs.forEachIndexed { idx, label ->
@@ -236,6 +246,7 @@ private fun SecurityCloudTab(
     val keuanganPinOn = remember(revision) { PinSecurity.isModulePinEnabled(repo, "keuangan") }
     val catatanPinOn = remember(revision) { PinSecurity.isModulePinEnabled(repo, "catatan") }
 
+    val pinCards: @Composable () -> Unit = {
     // Card 1: Kunci Utama (Master PIN)
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -267,6 +278,9 @@ private fun SecurityCloudTab(
         }
     }
 
+    }
+
+    val cloudCard: @Composable () -> Unit = {
     // Card 3: Cloud Sync & Supabase
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -371,6 +385,15 @@ private fun SecurityCloudTab(
                 Text("Sinkronkan Sekarang")
             }
         }
+    }
+    }
+
+    if (!signedIn) {
+        cloudCard()
+        pinCards()
+    } else {
+        pinCards()
+        cloudCard()
     }
 }
 
