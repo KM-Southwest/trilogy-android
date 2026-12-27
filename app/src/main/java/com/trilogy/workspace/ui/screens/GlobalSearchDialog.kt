@@ -87,7 +87,12 @@ fun GlobalSearchDialog(
             }
             repo.list("catatan", "pages").forEach { r ->
                 val locked = r.data.opt("notebook_is_locked")
-                val isLocked = locked == true || locked == 1 || locked == "1" || locked.toString().equals("true", true)
+                val isLocked = when (locked) {
+                    is Boolean -> locked
+                    is Number -> locked.toInt() != 0
+                    is String -> locked == "1" || locked.equals("true", ignoreCase = true)
+                    else -> false
+                }
                 if (!isLocked) {
                     val title = r.data.optString("title", "")
                     val body = r.data.optString("content_text", r.data.optString("content", ""))
