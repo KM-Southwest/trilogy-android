@@ -17,12 +17,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -344,30 +349,37 @@ fun SummaryInteractiveDashboard(
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Kustomisasi Summary", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TrilogyColors.Secondary)
 
-            Text("Dataset:", fontSize = 10.sp, color = TrilogyColors.TextMuted)
-            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                datasetOptions.forEach { (k, label) ->
-                    FilterChip(selected = datasetKey == k, onClick = { datasetKey = k }, label = { Text(label, fontSize = 10.sp) })
-                }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                CompactSelectBox(
+                    label = "Summary (Dataset)",
+                    selectedKey = datasetKey,
+                    options = datasetOptions,
+                    onSelect = { datasetKey = it },
+                    modifier = Modifier.weight(1f)
+                )
+                CompactSelectBox(
+                    label = "Diagram",
+                    selectedKey = chartType,
+                    options = chartOptions,
+                    onSelect = { chartType = it },
+                    modifier = Modifier.weight(1f)
+                )
             }
-
-            Text("Diagram:", fontSize = 10.sp, color = TrilogyColors.TextMuted)
-            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                chartOptions.forEach { (k, label) ->
-                    FilterChip(selected = chartType == k, onClick = { chartType = k }, label = { Text(label, fontSize = 10.sp) })
-                }
-            }
-
-            Text("Tampilan & Periode:", fontSize = 10.sp, color = TrilogyColors.TextMuted)
-            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                valModeOptions.forEach { (k, label) ->
-                    FilterChip(selected = valMode == k, onClick = { valMode = k }, label = { Text(label, fontSize = 10.sp) })
-                }
-            }
-            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                rangeOptions.forEach { (k, label) ->
-                    FilterChip(selected = rangeMode == k, onClick = { rangeMode = k }, label = { Text(label, fontSize = 10.sp) })
-                }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                CompactSelectBox(
+                    label = "Tampilan",
+                    selectedKey = valMode,
+                    options = valModeOptions,
+                    onSelect = { valMode = it },
+                    modifier = Modifier.weight(1f)
+                )
+                CompactSelectBox(
+                    label = "Periode",
+                    selectedKey = rangeMode,
+                    options = rangeOptions,
+                    onSelect = { rangeMode = it },
+                    modifier = Modifier.weight(1f)
+                )
             }
             if (rangeMode == "custom") {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -501,6 +513,62 @@ fun SummaryInteractiveDashboard(
                         Text(formatValue(e.value), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = e.color)
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactSelectBox(
+    label: String,
+    selectedKey: String,
+    options: List<Pair<String, String>>,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val selectedLabel = options.firstOrNull { it.first == selectedKey }?.second ?: selectedKey
+    Box(modifier = modifier) {
+        OutlinedButton(
+            onClick = { expanded = true },
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.dp, TrilogyColors.Accent.copy(alpha = 0.45f)),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(label, fontSize = 9.sp, color = TrilogyColors.TextMuted, maxLines = 1)
+                Text(
+                    selectedLabel,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TrilogyColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = TrilogyColors.Secondary, modifier = Modifier.size(18.dp))
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.background(TrilogyColors.BgSurface)
+        ) {
+            options.forEach { (k, lbl) ->
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            lbl,
+                            fontSize = 12.sp,
+                            fontWeight = if (k == selectedKey) FontWeight.Bold else FontWeight.Normal,
+                            color = if (k == selectedKey) TrilogyColors.Secondary else TrilogyColors.TextPrimary
+                        )
+                    },
+                    onClick = {
+                        onSelect(k)
+                        expanded = false
+                    }
+                )
             }
         }
     }
