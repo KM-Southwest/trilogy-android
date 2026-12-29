@@ -44,12 +44,15 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.trilogy.workspace.data.LocalRecord
 import com.trilogy.workspace.ui.theme.TrilogyColors
+import com.trilogy.workspace.ui.theme.TrilogyTheme
 import org.json.JSONObject
 import java.text.NumberFormat
 import java.time.LocalDate
@@ -533,7 +536,7 @@ private fun CompactSelectBox(
             onClick = { expanded = true },
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(10.dp),
-            border = BorderStroke(1.dp, TrilogyColors.Accent.copy(alpha = 0.45f)),
+            border = BorderStroke(1.dp, TrilogyColors.BorderSubtle),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 8.dp)
         ) {
             Column(modifier = Modifier.weight(1f)) {
@@ -579,11 +582,31 @@ private fun MiniKpiCard(title: String, value: String, color: Color) {
     Card(
         colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
         shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, color.copy(alpha = 0.35f))
+        border = BorderStroke(1.dp, color.copy(alpha = 0.22f))
     ) {
         Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, fontSize = 10.sp, color = TrilogyColors.TextMuted)
-            Text(value, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = color)
+            Text(
+                value,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = color,
+                style = TextStyle(fontFeatureSettings = "tnum")
+            )
+        }
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFF0C0A0D)
+@Composable
+private fun MiniKpiRowPreview() {
+    TrilogyTheme {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            MiniKpiCard("Pemasukan", "Rp 5.400.000", TrilogyColors.Ok)
+            MiniKpiCard("Pengeluaran", "Rp 2.150.000", TrilogyColors.Danger)
         }
     }
 }

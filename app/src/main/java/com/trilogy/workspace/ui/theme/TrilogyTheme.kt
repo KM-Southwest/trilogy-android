@@ -82,7 +82,9 @@ object TrilogyColors {
     var AccentBright = Color(0xFFA62B4F)
     var Secondary = Color(0xFFD9B99B)
     val TextPrimary = Color(0xFFF4EEF1)
-    val TextMuted = Color(0xFF9F929B)
+    val TextMuted = Color(0xFFB3A6AF)
+    val BorderSubtle = Color.White.copy(alpha = 0.08f)
+    val BorderStrong = Color.White.copy(alpha = 0.14f)
     val Ok = Color(0xFF5DD39E)
     val Warn = Color(0xFFF5C542)
     val Danger = Color(0xFFF06C7A)
@@ -124,8 +126,8 @@ fun TrilogyTheme(
         onSurface = TrilogyColors.TextPrimary,
         surfaceVariant = preset.bgCard,
         onSurfaceVariant = TrilogyColors.TextMuted,
-        outline = preset.accent.copy(alpha = 0.45f),
-        outlineVariant = Color(0xFF2B2029),
+        outline = Color.White.copy(alpha = 0.12f),
+        outlineVariant = Color.White.copy(alpha = 0.06f),
         error = TrilogyColors.Danger,
     )
     MaterialTheme(

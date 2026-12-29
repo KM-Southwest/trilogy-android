@@ -214,7 +214,7 @@ private fun EntryTab(repo: LocalRepository, revision: Int, onDataChanged: (Strin
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
-        border = BorderStroke(1.dp, TrilogyColors.Accent.copy(alpha = 0.45f)),
+        border = BorderStroke(1.dp, TrilogyColors.BorderSubtle),
         shape = RoundedCornerShape(14.dp)
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1334,7 +1334,7 @@ private fun ComingSoonTab() {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
-        border = BorderStroke(1.dp, TrilogyColors.Accent.copy(alpha = 0.45f)),
+        border = BorderStroke(1.dp, TrilogyColors.BorderSubtle),
         shape = RoundedCornerShape(14.dp)
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

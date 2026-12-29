@@ -133,7 +133,7 @@ fun HomeScreen(
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
-            border = BorderStroke(1.dp, TrilogyColors.Accent.copy(alpha = 0.55f)),
+            border = BorderStroke(1.dp, TrilogyColors.BorderSubtle),
             shape = RoundedCornerShape(16.dp)
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
