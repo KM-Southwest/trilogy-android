@@ -163,6 +163,7 @@ fun CatatanScreen(
     var renameTarget by remember { mutableStateOf<Pair<String, LocalRecord>?>(null) } // table to record
     var lockConfigNotebook by remember { mutableStateOf<LocalRecord?>(null) }
     var selectedTag by remember { mutableStateOf("Semua") }
+    var headerCollapsed by remember { mutableStateOf(false) }
 
     // Keep selected items synced after dataRevision changes
     val currentPage = selectedPage?.let { sp -> pages.firstOrNull { it.syncId == sp.syncId } ?: sp }
@@ -176,7 +177,29 @@ fun CatatanScreen(
         else -> "REBOUND WITH PRIDE"
     }
 
+    val trueBreadcrumb = remember(currentPage, notes, notebooks) {
+        if (currentPage == null) return@remember ""
+        val pNoteUid = currentPage.data.optString("note_uid", "")
+        val pNoteId = currentPage.data.optString("note_id", "")
+        val parentNote = notes.firstOrNull {
+            (pNoteUid.isNotEmpty() && it.syncId == pNoteUid) ||
+                (pNoteId.isNotEmpty() && it.data.optString("id", "") == pNoteId)
+        }
+        val pNbUid = currentPage.data.optString("notebook_uid", parentNote?.data?.optString("notebook_uid", "") ?: "")
+        val parentNb = notebooks.firstOrNull { pNbUid.isNotEmpty() && it.syncId == pNbUid }
+        listOfNotNull(
+            parentNb?.data?.optString("title", parentNb.data.optString("name", ""))?.takeIf { it.isNotBlank() && it != "null" },
+            parentNote?.data?.optString("title", parentNote.data.optString("name", ""))?.takeIf { it.isNotBlank() && it != "null" },
+        ).joinToString(" \u203A ")
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (headerCollapsed && currentPage != null) {
+            OutlinedButton(
+                onClick = { headerCollapsed = false },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("\u25BC Tampilkan Header: $pageTitleLabel", fontSize = 11.sp, maxLines = 1) }
+        } else {
         // Header with Back button & Add button
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -188,7 +211,7 @@ fun CatatanScreen(
                     IconButton(
                         onClick = {
                             when {
-                                currentPage != null -> selectedPage = null
+                                currentPage != null -> { headerCollapsed = false; selectedPage = null }
                                 currentNote != null -> selectedNote = null
                                 else -> selectedNotebook = null
                             }
@@ -210,7 +233,7 @@ fun CatatanScreen(
                     )
                     Text(
                         when {
-                            currentPage != null -> "Editor Halaman"
+                            currentPage != null -> trueBreadcrumb.ifEmpty { "Editor Halaman" }
                             currentNote != null -> "Daftar Halaman"
                             currentNotebook != null -> "Kelompok Catatan"
                             else -> {
@@ -220,11 +243,17 @@ fun CatatanScreen(
                             }
                         },
                         fontSize = 11.sp,
-                        color = TrilogyColors.TextMuted
+                        color = TrilogyColors.TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
-            if (currentPage == null) {
+            if (currentPage != null) {
+                TextButton(onClick = { headerCollapsed = true }) {
+                    Text("\u25B2", color = TrilogyColors.Secondary, fontSize = 14.sp)
+                }
+            } else {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { showGraph = true }, modifier = Modifier.size(34.dp)) {
                         Icon(Icons.Filled.Hub, contentDescription = "Knowledge Graph", tint = TrilogyColors.CatatanYellow)
@@ -250,6 +279,7 @@ fun CatatanScreen(
                 }
             }
         }
+        } // end header toggle
 
         if (currentPage == null) {
             OutlinedTextField(
