@@ -941,6 +941,23 @@ private fun SummaryTab(repo: LocalRepository, revision: Int) {
         map.entries.toList().takeLast(6)
     }
 
+    val accountsForDash = remember(revision) { repo.list("keuangan", "accounts").map { it.data } }
+    val categoriesForDash = remember(revision) { repo.list("keuangan", "categories").map { it.data } }
+    val debtsForDash = remember(revision) { repo.list("keuangan", "debts") }
+    val recvsForDash = remember(revision) { repo.list("keuangan", "receivables") }
+
+    SummaryInteractiveDashboard(
+        allTxs = allTxs,
+        accounts = accountsForDash,
+        categories = categoriesForDash,
+        debts = debtsForDash,
+        recvs = recvsForDash,
+        dateFrom = dateFrom,
+        dateTo = dateTo,
+        onDateFromChange = { dateFrom = it },
+        onDateToChange = { dateTo = it },
+    )
+
     Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         months.forEach { m ->
             FilterChip(
