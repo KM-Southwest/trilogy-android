@@ -958,46 +958,16 @@ private fun SummaryTab(repo: LocalRepository, revision: Int) {
         onDateToChange = { dateTo = it },
     )
 
-    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        months.forEach { m ->
-            FilterChip(
-                selected = !hasCustomRange && selectedMonth == m,
-                onClick = { dateFrom = ""; dateTo = ""; selectedMonth = m },
-                label = { Text(m, fontSize = 10.sp) }
-            )
-        }
-    }
-
-    // Rentang Tanggal Kustom (Dari - Sampai)
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        OutlinedTextField(
-            value = dateFrom,
-            onValueChange = { dateFrom = it },
-            label = { Text("Dari (YYYY-MM-DD)", fontSize = 10.sp) },
-            singleLine = true,
-            modifier = Modifier.weight(1f)
-        )
-        OutlinedTextField(
-            value = dateTo,
-            onValueChange = { dateTo = it },
-            label = { Text("Sampai (YYYY-MM-DD)", fontSize = 10.sp) },
-            singleLine = true,
-            modifier = Modifier.weight(1f)
-        )
-    }
-
     Card(colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Ringkasan Pemasukan vs Pengeluaran ($periodLabel)", fontWeight = FontWeight.Bold, color = TrilogyColors.Secondary)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                Canvas(modifier = Modifier.size(96.dp)) {
-                    drawArc(color = TrilogyColors.Danger, startAngle = -90f, sweepAngle = 360f, useCenter = false, style = Stroke(width = 16f, cap = StrokeCap.Round))
-                    drawArc(color = TrilogyColors.Ok, startAngle = -90f, sweepAngle = inSweep, useCenter = false, style = Stroke(width = 16f, cap = StrokeCap.Round))
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Pemasukan: ${formatIdr(income)}", color = TrilogyColors.Ok, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                    Text("Pengeluaran: ${formatIdr(expense)}", color = TrilogyColors.Danger, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                    Text("Arus Bersih: ${formatIdr(income - expense)}", color = TrilogyColors.Secondary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Ekspor & Filter Cepat", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TrilogyColors.Secondary)
+            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                months.forEach { m ->
+                    FilterChip(
+                        selected = !hasCustomRange && selectedMonth == m,
+                        onClick = { dateFrom = ""; dateTo = ""; selectedMonth = m },
+                        label = { Text(m, fontSize = 10.sp) }
+                    )
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -1007,10 +977,10 @@ private fun SummaryTab(repo: LocalRepository, revision: Int) {
                         val sb = StringBuilder("Tanggal,Tipe,Akun,Item,Nominal\n")
                         txs.forEach { r ->
                             val d = r.data
-                            val dt = d.optString("occurred_at", r.updatedAt).take(16)
-                            val ty = d.optString("tx_type", "")
-                            val acc = d.optString("account_name", "").replace(",", " ")
-                            val item = d.optString("item_name", "").replace(",", " ")
+                            val dt = cleanOptStr(d, "occurred_at").ifEmpty { r.updatedAt }.take(16)
+                            val ty = cleanOptStr(d, "tx_type")
+                            val acc = cleanOptStr(d, "account_name").replace(",", " ")
+                            val item = cleanOptStr(d, "item_name").replace(",", " ")
                             val amt = d.optDouble("amount_idr", d.optDouble("amount", 0.0)).toLong()
                             sb.append("$dt,$ty,$acc,$item,$amt\n")
                         }
@@ -1123,53 +1093,6 @@ private fun SummaryTab(repo: LocalRepository, revision: Int) {
     val totalAssets = liquidAssets + activeRecv
     val netWorth = totalAssets - activeDebt
 
-    Card(colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Aset vs Liabilitas (Kekayaan Bersih)", fontWeight = FontWeight.Bold, color = TrilogyColors.Secondary)
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Saldo Akun (Likuid)", fontSize = 12.sp, color = TrilogyColors.TextMuted)
-                Text(formatIdr(liquidAssets), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TrilogyColors.Ok)
-            }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Piutang Aktif", fontSize = 12.sp, color = TrilogyColors.TextMuted)
-                Text(formatIdr(activeRecv), fontSize = 12.sp, color = TrilogyColors.TextPrimary)
-            }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Hutang Aktif (Liabilitas)", fontSize = 12.sp, color = TrilogyColors.TextMuted)
-                Text("− ${formatIdr(activeDebt)}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TrilogyColors.Danger)
-            }
-            HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Kekayaan Bersih", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TrilogyColors.TextPrimary)
-                Text(formatIdr(netWorth), fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = if (netWorth >= 0) TrilogyColors.Secondary else TrilogyColors.Danger)
-            }
-        }
-    }
-
-    // --- 2. Saldo per Akun ---
-    if (accountBalances.isNotEmpty()) {
-        val maxAcc = accountBalances.values.maxOfOrNull { abs(it) }?.coerceAtLeast(1.0) ?: 1.0
-        Card(colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Saldo per Akun Simpanan", fontWeight = FontWeight.Bold, color = TrilogyColors.Secondary)
-                accountBalances.forEach { (accName, bal) ->
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(accName, fontSize = 12.sp, color = TrilogyColors.TextPrimary)
-                            Text(formatIdr(bal), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (bal < 0) TrilogyColors.Danger else TrilogyColors.Ok)
-                        }
-                        LinearProgressIndicator(
-                            progress = { (abs(bal) / maxAcc).toFloat().coerceIn(0f, 1f) },
-                            modifier = Modifier.fillMaxWidth().height(5.dp),
-                            color = if (bal < 0) TrilogyColors.Danger else TrilogyColors.KeuanganOrange,
-                            trackColor = TrilogyColors.BgCard
-                        )
-                    }
-                }
-            }
-        }
-    }
-
     // --- 3. Breakdown per Kategori (Pengeluaran / Pemasukan) ---
     var catMode by remember { mutableStateOf("expense") }
     val catBreakdown = remember(txs, catMode, catById) {
@@ -1193,39 +1116,6 @@ private fun SummaryTab(repo: LocalRepository, revision: Int) {
         TrilogyColors.PlanerRed,
         TrilogyColors.Secondary
     )
-
-    Card(colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Per Kategori", fontWeight = FontWeight.Bold, color = TrilogyColors.Secondary)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(selected = catMode == "expense", onClick = { catMode = "expense" }, label = { Text("Keluar", fontSize = 10.sp) })
-                    FilterChip(selected = catMode == "income", onClick = { catMode = "income" }, label = { Text("Masuk", fontSize = 10.sp) })
-                }
-            }
-            if (catBreakdown.isEmpty()) {
-                Text("Belum ada transaksi kategori ini.", fontSize = 12.sp, color = TrilogyColors.TextMuted)
-            } else {
-                catBreakdown.forEachIndexed { idx, (catName, pair) ->
-                    val (sum, cnt) = pair
-                    val pct = (sum / catTotal).toFloat().coerceIn(0f, 1f)
-                    val barCol = paletteColors[idx % paletteColors.size]
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("$catName ($cnt\u00D7)", fontSize = 12.sp, color = TrilogyColors.TextPrimary)
-                            Text("${formatIdr(sum)} \u00B7 ${(pct * 100).toInt()}%", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = barCol)
-                        }
-                        LinearProgressIndicator(
-                            progress = { pct },
-                            modifier = Modifier.fillMaxWidth().height(6.dp),
-                            color = barCol,
-                            trackColor = TrilogyColors.BgCard
-                        )
-                    }
-                }
-            }
-        }
-    }
 
     // --- 4. Rata-rata Harian/Bulanan & Top 5 Pengeluaran Terbesar ---
     val expenseTxs = remember(txs) { txs.filter { it.data.optString("tx_type") == "expense" } }
