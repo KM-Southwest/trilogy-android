@@ -462,21 +462,33 @@ private fun EntryTab(repo: LocalRepository, revision: Int, onDataChanged: (Strin
                 Text(formatIdr(totalBalance), fontWeight = FontWeight.Bold, color = TrilogyColors.Secondary)
             }
             Spacer(Modifier.height(6.dp))
-            Text("5 Transaksi Terakhir", fontWeight = FontWeight.Bold, color = TrilogyColors.Secondary, fontSize = 13.sp)
-            txs.take(5).forEach { rec ->
+            val recentTitle = when (txMode) {
+                "income" -> "5 Pemasukan Terakhir"
+                "transfer" -> "5 Transfer Terakhir"
+                else -> "5 Pengeluaran Terakhir"
+            }
+            val recentFiltered = txs.filter { cleanOptStr(it.data, "tx_type") == txMode }.take(5)
+            Text(recentTitle, fontWeight = FontWeight.Bold, color = TrilogyColors.Secondary, fontSize = 13.sp)
+            if (recentFiltered.isEmpty()) {
+                Text("Belum ada data untuk tipe ini.", fontSize = 11.sp, color = TrilogyColors.TextMuted)
+            }
+            recentFiltered.forEach { rec ->
                 val d = rec.data
-                val type = d.optString("tx_type")
+                val type = cleanOptStr(d, "tx_type")
                 val amt = d.optDouble("amount_idr", d.optDouble("amount", 0.0))
                 val col = if (type == "income") TrilogyColors.Ok else if (type == "transfer") TrilogyColors.Secondary else TrilogyColors.Danger
                 val prefix = if (type == "income") "+" else if (type == "transfer") "↔ " else "− "
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
                     Text(
-                        d.optString("item_name", d.optString("counterparty", type)),
-                        fontSize = 12.sp,
+                        cleanOptStr(d, "item_name").ifEmpty { cleanOptStr(d, "counterparty") }.ifEmpty { type },
+                        fontSize = 11.sp,
                         color = TrilogyColors.TextPrimary,
                         modifier = Modifier.weight(1f)
                     )
-                    Text("$prefix${formatIdr(amt)}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = col)
+                    Text("$prefix${formatIdr(amt)}", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = col)
                 }
             }
         }
@@ -610,10 +622,28 @@ private fun CommitmentsTab(repo: LocalRepository, revision: Int, onDataChanged: 
     var debtAmt by remember { mutableStateOf("") }
     var recvName by remember { mutableStateOf("") }
     var recvAmt by remember { mutableStateOf("") }
+    var showAllReminders by remember { mutableStateOf(false) }
+    val activeReminderItems = remember(debts, recvs) {
+        buildList {
+            debts.filter { cleanOptStr(it.data, "status").ifEmpty { "Aktif" } != "Lunas" }.forEach { r ->
+                val due = cleanOptStr(r.data, "due_date").ifEmpty { "Tanpa tenggat" }
+                add(Triple(r.syncId, "[Utang] ${cleanOptStr(r.data, "source_name").ifEmpty { "-" }}", due))
+            }
+            recvs.filter { cleanOptStr(it.data, "status").ifEmpty { "Aktif" } != "Lunas" }.forEach { r ->
+                val due = cleanOptStr(r.data, "due_date").ifEmpty { "Tanpa tenggat" }
+                add(Triple(r.syncId, "[Piutang] ${cleanOptStr(r.data, "borrower_name").ifEmpty { "-" }}", due))
+            }
+        }
+    }
 
     Card(colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Hutang (${debts.size})", fontWeight = FontWeight.Bold, color = TrilogyColors.Secondary)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Hutang (${debts.size})", fontWeight = FontWeight.Bold, color = TrilogyColors.Secondary)
+                OutlinedButton(onClick = { showAllReminders = true }) {
+                    Text("\uD83D\uDD14 Lihat Semua (${activeReminderItems.size})", fontSize = 10.sp)
+                }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(value = debtName, onValueChange = { debtName = it }, label = { Text("Sumber hutang") }, singleLine = true, modifier = Modifier.weight(1f))
                 OutlinedTextField(value = debtAmt, onValueChange = { debtAmt = it }, label = { Text("Nominal") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(0.7f))
@@ -662,6 +692,41 @@ private fun CommitmentsTab(repo: LocalRepository, revision: Int, onDataChanged: 
                 }
             }
         }
+    }
+    if (showAllReminders) {
+        val ctxDlg = LocalContext.current
+        AlertDialog(
+            onDismissRequest = { showAllReminders = false },
+            containerColor = TrilogyColors.BgSurface,
+            title = { Text("Semua Pengingat Komitmen (${activeReminderItems.size})", color = TrilogyColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp) },
+            text = {
+                if (activeReminderItems.isEmpty()) {
+                    Text("Tidak ada komitmen aktif.", fontSize = 12.sp, color = TrilogyColors.TextMuted)
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        activeReminderItems.forEach { (sid, label, due) ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TrilogyColors.TextPrimary)
+                                    Text("Tenggat: $due", fontSize = 10.sp, color = TrilogyColors.TextMuted)
+                                }
+                                OutlinedButton(onClick = {
+                                    val msg = AlarmHelper.scheduleReminder(ctxDlg, sid, label, if (due == "Tanpa tenggat") "" else due)
+                                    Toast.makeText(ctxDlg, msg, Toast.LENGTH_SHORT).show()
+                                }) { Text("Alarm", fontSize = 10.sp) }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAllReminders = false }) { Text("Tutup", color = TrilogyColors.Secondary) }
+            }
+        )
     }
     Card(colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
