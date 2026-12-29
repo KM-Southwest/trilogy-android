@@ -213,7 +213,11 @@ fun CatatanScreen(
                             currentPage != null -> "Editor Halaman"
                             currentNote != null -> "Daftar Halaman"
                             currentNotebook != null -> "Kelompok Catatan"
-                            else -> "${notebooks.size} notebook · ${pages.size} halaman"
+                            else -> {
+                                val lockedCnt = notebooks.count { isTruthy(it.data.opt("is_locked")) }
+                                if (lockedCnt > 0) "${notebooks.size} notebook · $lockedCnt terkunci · ${pages.size} halaman"
+                                else "${notebooks.size} notebook · ${pages.size} halaman"
+                            }
                         },
                         fontSize = 11.sp,
                         color = TrilogyColors.TextMuted
