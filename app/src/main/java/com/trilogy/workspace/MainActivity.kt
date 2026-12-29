@@ -80,6 +80,7 @@ import com.trilogy.workspace.alarm.UnifiedReminderScheduler
 import com.trilogy.workspace.cloud.PinSecurity
 import com.trilogy.workspace.cloud.SecureStore
 import com.trilogy.workspace.cloud.SupabaseClient
+import com.trilogy.workspace.cloud.SyncForegroundService
 import com.trilogy.workspace.data.LocalRepository
 import com.trilogy.workspace.ui.screens.CatatanScreen
 import com.trilogy.workspace.ui.screens.GlobalSearchDialog
@@ -241,6 +242,37 @@ fun TrilogyApp(
         UnifiedReminderScheduler.scheduleDailySummary(context, repo)
     }
 
+    // Receive live progress & completion events from SyncForegroundService
+    DisposableEffect(context) {
+        val receiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: android.content.Intent?) {
+                if (intent?.action != SyncForegroundService.ACTION_SYNC_EVENT) return
+                val msg = intent.getStringExtra(SyncForegroundService.EXTRA_STATUS) ?: return
+                val running = intent.getBooleanExtra(SyncForegroundService.EXTRA_RUNNING, false)
+                val finished = intent.getBooleanExtra(SyncForegroundService.EXTRA_FINISHED, false)
+                statusMsg = msg
+                isLoading = running
+                if (finished) {
+                    repo.load()
+                    dataRevision++
+                }
+            }
+        }
+        val filter = android.content.IntentFilter(SyncForegroundService.ACTION_SYNC_EVENT)
+        androidx.core.content.ContextCompat.registerReceiver(
+            context,
+            receiver,
+            filter,
+            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        onDispose {
+            try {
+                context.unregisterReceiver(receiver)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     // Auto-sync silently when app goes to background (ON_STOP) if dirty records exist
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -250,8 +282,9 @@ fun TrilogyApp(
                 store.isSignedIn() &&
                 repo.countDirty() > 0
             ) {
-                scope.launch {
-                    client.runFullSync(repo, store.passphrase, forceFullPull = false)
+                try {
+                    SyncForegroundService.start(context, forceFullPull = false)
+                } catch (_: Exception) {
                 }
             }
         }
@@ -291,24 +324,29 @@ fun TrilogyApp(
             showAuthWarning = true
             return
         }
-        scope.launch {
-            isLoading = true
-            statusMsg = if (forceFullPull) "Menarik ulang seluruh data…" else "Sinkronisasi delta cepat…"
-            val res = client.runFullSync(repo, store.passphrase, forceFullPull = forceFullPull) { progressText ->
-                scope.launch { statusMsg = progressText }
-            }
-            isLoading = false
-            res.onSuccess {
-                store.lastSyncAt = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
-                store.lastFullBackupMillis = System.currentTimeMillis()
-                dataRevision++
-                statusMsg = if (it.decryptErrors > 0) {
-                    "Tersinkron (↑${it.pushedCount}), tapi ${it.decryptErrors} record gagal dekripsi (cek passphrase)."
-                } else {
-                    "Sync berhasil! ↑${it.pushedCount} push · Planer ${it.planerCount}, Keuangan ${it.keuanganCount}, Catatan ${it.catatanCount}."
+        isLoading = true
+        statusMsg = if (forceFullPull) "Memulai tarik ulang semua data di latar belakang…" else "Memulai sync di latar belakang…"
+        try {
+            SyncForegroundService.start(context, forceFullPull = forceFullPull)
+        } catch (e: Exception) {
+            // Fallback in-process if OS restricts foreground start
+            scope.launch {
+                val res = client.runFullSync(repo, store.passphrase, forceFullPull = forceFullPull) { progressText ->
+                    scope.launch { statusMsg = progressText }
                 }
-            }.onFailure {
-                statusMsg = "Sync gagal: ${it.message}"
+                isLoading = false
+                res.onSuccess {
+                    store.lastSyncAt = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+                    store.lastFullBackupMillis = System.currentTimeMillis()
+                    dataRevision++
+                    statusMsg = if (it.decryptErrors > 0) {
+                        "Tersinkron (↑${it.pushedCount}), tapi ${it.decryptErrors} record gagal dekripsi (cek passphrase)."
+                    } else {
+                        "Sync berhasil! ↑${it.pushedCount} push · Planer ${it.planerCount}, Keuangan ${it.keuanganCount}, Catatan ${it.catatanCount}."
+                    }
+                }.onFailure {
+                    statusMsg = "Sync gagal: ${it.message}"
+                }
             }
         }
     }
