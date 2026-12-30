@@ -119,17 +119,52 @@ fun GlobalSearchDialog(
             }
             "plan" -> {
                 val sid = "plan_${UUID.randomUUID().toString().take(8)}"
-                val isBesok = raw.lowercase().contains("besok")
-                val targetDate = if (isBesok) LocalDate.now().plusDays(1) else LocalDate.now()
+                var titleText = raw
+                val lower = raw.lowercase()
+                val targetDate = when {
+                    Regex("\\blusa\\b").containsMatchIn(lower) -> LocalDate.now().plusDays(2)
+                    Regex("\\bbesok\\b").containsMatchIn(lower) -> LocalDate.now().plusDays(1)
+                    else -> LocalDate.now()
+                }
+                val timeMatch = Regex("\\b([01]?\\d|2[0-3]):([0-5]\\d)\\b").find(raw)
+                val targetTime = if (timeMatch != null) {
+                    "${timeMatch.groupValues[1].padStart(2, '0')}:${timeMatch.groupValues[2]}"
+                } else "09:00"
+                val priority = when {
+                    Regex("!tinggi\\b", RegexOption.IGNORE_CASE).containsMatchIn(raw) -> "Tinggi"
+                    Regex("!rendah\\b", RegexOption.IGNORE_CASE).containsMatchIn(raw) -> "Rendah"
+                    Regex("!sedang\\b", RegexOption.IGNORE_CASE).containsMatchIn(raw) -> "Sedang"
+                    else -> "Normal"
+                }
+                val catMatch = Regex("#([\\w-]+)").find(raw)
+                val categoryName = catMatch?.groupValues?.get(1) ?: ""
+                val recMatch = Regex("@(harian|mingguan|bulanan)\\b", RegexOption.IGNORE_CASE).find(raw)
+                val recurrence = when (recMatch?.groupValues?.get(1)?.lowercase()) {
+                    "harian" -> "Harian"
+                    "mingguan" -> "Mingguan"
+                    "bulanan" -> "Bulanan"
+                    else -> "Tidak"
+                }
+                titleText = titleText
+                    .replace(Regex("\\b(besok|lusa)\\b", RegexOption.IGNORE_CASE), "")
+                    .replace(Regex("\\b([01]?\\d|2[0-3]):([0-5]\\d)\\b"), "")
+                    .replace(Regex("!(tinggi|sedang|rendah)\\b", RegexOption.IGNORE_CASE), "")
+                    .replace(Regex("#[\\w-]+"), "")
+                    .replace(Regex("@(harian|mingguan|bulanan)\\b", RegexOption.IGNORE_CASE), "")
+                    .replace(Regex("\\s+"), " ")
+                    .trim()
+                    .ifBlank { raw }
                 val data = JSONObject()
-                    .put("name", raw)
-                    .put("status", "Belum Mulai")
-                    .put("plan_type", "Tugas")
-                    .put("priority", "Normal")
-                    .put("target_datetime", "$targetDate 09:00")
+                    .put("name", titleText)
+                    .put("status", "Not Started")
+                    .put("plan_type", "Tanpa Tenggat")
+                    .put("priority", priority)
+                    .put("recurrence", recurrence)
+                    .put("target_datetime", "$targetDate $targetTime")
                     .put("updated_at", nowIso)
+                if (categoryName.isNotBlank()) data.put("category_name", categoryName)
                 repo.upsertLocalEdit("planer", "plans", sid, data)
-                Toast.makeText(context, "Rencana dibuat: $raw", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "Rencana dibuat: $titleText ($targetDate $targetTime)", Toast.LENGTH_SHORT).show()
                 onDataChanged()
                 onSelectModule("planer")
                 onDismiss()

@@ -88,6 +88,7 @@ private val LocalPlanEditTrigger = compositionLocalOf<(LocalRecord) -> Unit> { {
 private val LocalPlanDeleteTrigger = compositionLocalOf<(LocalRecord) -> Unit> { {} }
 private val LocalPlanDoneTxTrigger = compositionLocalOf<(LocalRecord) -> Unit> { {} }
 private val LocalPlanLinkNoteTrigger = compositionLocalOf<(LocalRecord) -> Unit> { {} }
+private val LocalPlanSnoozeTrigger = compositionLocalOf<(LocalRecord, Int) -> Unit> { { _, _ -> } }
 
 private val ymdRegex = Regex("^(\\d{4}-\\d{2}-\\d{2})")
 
@@ -118,7 +119,19 @@ fun PlanerScreen(
     var pomoWorkMode by remember { mutableStateOf(true) }
     var pomoRunning by remember { mutableStateOf(false) }
     var pomoSec by remember { mutableIntStateOf(25 * 60) }
+    var undoLabel by remember { mutableStateOf<String?>(null) }
+    var undoSyncId by remember { mutableStateOf<String?>(null) }
+    var undoSnapshot by remember { mutableStateOf<String?>(null) }
     val ctxTop = LocalContext.current
+
+    LaunchedEffect(undoLabel) {
+        if (undoLabel != null) {
+            delay(6000L)
+            undoLabel = null
+            undoSyncId = null
+            undoSnapshot = null
+        }
+    }
 
     LaunchedEffect(pomoRunning, pomoSec) {
         if (pomoRunning && pomoSec > 0) {
@@ -146,11 +159,14 @@ fun PlanerScreen(
     val goals = remember(revision) { repo.list("planer", "goals") }
 
     fun toggleDone(rec: LocalRecord) {
+        undoSyncId = rec.syncId
+        undoSnapshot = rec.data.toString()
         val next = JSONObject(rec.data.toString())
         val isNowDone = next.optString("status", "") != "Done"
         next.put("status", if (isNowDone) "Done" else "In Progress")
         next.put("progress", if (isNowDone) 100 else next.optInt("progress", 0).coerceAtMost(90))
         repo.upsertLocalEdit("planer", "plans", rec.syncId, next)
+        undoLabel = if (isNowDone) "Ditandai selesai: ${next.optString("name", "")}" else "Dibuka kembali: ${next.optString("name", "")}"
 
         // Auto-reschedule if plan has recurrence (Harian / Mingguan / Bulanan)
         val recMode = next.optString("recurrence", "Tidak")
@@ -299,17 +315,78 @@ fun PlanerScreen(
             }
         }
 
+        undoLabel?.let { label ->
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgCard),
+                border = BorderStroke(1.dp, TrilogyColors.Secondary.copy(alpha = 0.6f)),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        label,
+                        modifier = Modifier.weight(1f),
+                        fontSize = 11.sp,
+                        color = TrilogyColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    TextButton(onClick = {
+                        val sid = undoSyncId
+                        val snap = undoSnapshot
+                        if (sid != null && snap != null) {
+                            repo.upsertLocalEdit("planer", "plans", sid, JSONObject(snap))
+                            onDataChanged("Perubahan diurungkan.")
+                        }
+                        undoLabel = null
+                        undoSyncId = null
+                        undoSnapshot = null
+                    }) {
+                        Text("URUNGKAN", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TrilogyColors.Secondary)
+                    }
+                }
+            }
+        }
+
         CompositionLocalProvider(
             LocalPlanEditTrigger provides { rec -> editingPlan = rec },
             LocalPlanDeleteTrigger provides { rec ->
+                undoSyncId = rec.syncId
+                undoSnapshot = rec.data.toString()
+                undoLabel = "Dihapus: ${rec.data.optString("name", "")}"
                 repo.softDelete("planer", "plans", rec.syncId)
                 onDataChanged("Rencana '${rec.data.optString("name", "")}' dihapus (siap sync).")
             },
             LocalPlanDoneTxTrigger provides { rec -> doneTxPlan = rec },
-            LocalPlanLinkNoteTrigger provides { rec -> linkNotePlan = rec }
+            LocalPlanLinkNoteTrigger provides { rec -> linkNotePlan = rec },
+            LocalPlanSnoozeTrigger provides { rec, daysToAdd ->
+                val next = JSONObject(rec.data.toString())
+                val newDate = LocalDate.now().plusDays(daysToAdd.toLong())
+                val oldDt = next.optString("target_datetime", "").replace("T", " ")
+                val timePart = oldDt.substringAfter(" ", "").take(5)
+                next.put("target_datetime", if (timePart.contains(":")) "$newDate $timePart" else "$newDate 09:00")
+                repo.upsertLocalEdit("planer", "plans", rec.syncId, next)
+                onDataChanged("Ditunda ke $newDate.")
+            }
         ) {
             when (activeTab) {
-                0 -> TodayTab(plans, ::toggleDone, ::updateProgress)
+                0 -> TodayTab(plans, ::toggleDone, ::updateProgress) { overdueList ->
+                    val today = todayYmd()
+                    overdueList.forEach { r ->
+                        val next = JSONObject(r.data.toString())
+                        val oldDt = next.optString("target_datetime", "").replace("T", " ")
+                        val timePart = oldDt.substringAfter(" ", "").take(5)
+                        next.put("target_datetime", if (timePart.contains(":")) "$today $timePart" else "$today 09:00")
+                        repo.upsertLocalEdit("planer", "plans", r.syncId, next)
+                    }
+                    onDataChanged("${overdueList.size} rencana overdue digeser ke hari ini.")
+                }
                 1 -> ListTab(plans, ::toggleDone, ::updateProgress)
                 2 -> KanbanTab(plans, ::updateProgress)
                 3 -> CalendarTab(plans, ::toggleDone, ::updateProgress)
@@ -535,7 +612,8 @@ private fun AddPlanCard(
 private fun TodayTab(
     plans: List<LocalRecord>,
     onToggle: (LocalRecord) -> Unit,
-    onProgress: (LocalRecord, Int) -> Unit
+    onProgress: (LocalRecord, Int) -> Unit,
+    onRescheduleOverdue: (List<LocalRecord>) -> Unit = {}
 ) {
     val today = todayYmd()
     val overdue = plans.filter {
@@ -553,11 +631,96 @@ private fun TodayTab(
         val y = extractYmd(d.optString("target_datetime", ""))
         d.optString("status", "") != "Done" && y.isEmpty()
     }
+    val totalEstMin = dueToday.sumOf { it.data.optInt("estimated_minutes", 0).coerceAtLeast(0) }
+    val topFocus = (overdue + dueToday).maxByOrNull {
+        when (it.data.optString("priority", "")) {
+            "Tinggi" -> 3
+            "Sedang" -> 2
+            else -> 1
+        }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (topFocus != null) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgCard),
+                border = BorderStroke(1.dp, TrilogyColors.Secondary.copy(alpha = 0.55f)),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("FOKUS UTAMA", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = TrilogyColors.Secondary)
+                        Text(
+                            topFocus.data.optString("name", "(Tanpa judul)"),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TrilogyColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    OutlinedButton(onClick = { onToggle(topFocus) }, shape = RoundedCornerShape(8.dp)) {
+                        Text("Selesai", fontSize = 11.sp, color = TrilogyColors.PlanerRed)
+                    }
+                }
+            }
+        }
+        if (totalEstMin > 0) {
+            DailyLoadMeterCard(totalEstMin = totalEstMin, capacityMin = 360)
+        }
+        if (overdue.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                OutlinedButton(
+                    onClick = { onRescheduleOverdue(overdue) },
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text("Geser ${overdue.size} Overdue ke Hari Ini", fontSize = 11.sp, color = TrilogyColors.Warn)
+                }
+            }
+        }
         PlanSection("Terlambat", overdue, TrilogyColors.Danger, onToggle, onProgress)
         PlanSection("Hari Ini ($today)", dueToday, TrilogyColors.PlanerRed, onToggle, onProgress)
         PlanSection("Tanpa Tenggat", noDate, TrilogyColors.Secondary, onToggle, onProgress)
+    }
+}
+
+@Composable
+private fun DailyLoadMeterCard(totalEstMin: Int, capacityMin: Int) {
+    val ratio = (totalEstMin.toFloat() / capacityMin.coerceAtLeast(1)).coerceIn(0f, 1f)
+    val over = totalEstMin > capacityMin
+    val h = totalEstMin / 60
+    val m = totalEstMin % 60
+    val label = if (h > 0) "${h}j ${m}m" else "${m}m"
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
+        border = BorderStroke(1.dp, if (over) TrilogyColors.Danger.copy(alpha = 0.6f) else TrilogyColors.BgCard),
+        shape = RoundedCornerShape(12.dp)
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Beban Hari Ini", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TrilogyColors.TextPrimary)
+                Text(
+                    "$label / ${capacityMin / 60}j" + if (over) " (Overcommit)" else "",
+                    fontSize = 11.sp,
+                    color = if (over) TrilogyColors.Danger else TrilogyColors.Secondary
+                )
+            }
+            LinearProgressIndicator(
+                progress = { ratio },
+                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(4.dp)),
+                color = if (over) TrilogyColors.Danger else TrilogyColors.PlanerRed,
+                trackColor = TrilogyColors.BgCard
+            )
+        }
     }
 }
 
@@ -710,7 +873,9 @@ private fun CalendarTab(
                             } else {
                                 val d = currentYm.atDay(dayNum)
                                 val ymd = d.format(DateTimeFormatter.ISO_LOCAL_DATE)
-                                val hasPlans = !byDate[ymd].isNullOrEmpty()
+                                val dayPlans = byDate[ymd].orEmpty()
+                                val hasPlans = dayPlans.isNotEmpty()
+                                val doneCount = dayPlans.count { it.data.optString("status", "") == "Done" }
                                 val isSelected = d == selectedDate
                                 val isToday = d == today
                                 Box(
@@ -722,6 +887,9 @@ private fun CalendarTab(
                                         .background(
                                             when {
                                                 isSelected -> TrilogyColors.Accent
+                                                doneCount >= 3 -> TrilogyColors.Success.copy(alpha = 0.45f)
+                                                doneCount == 2 -> TrilogyColors.Success.copy(alpha = 0.28f)
+                                                doneCount == 1 -> TrilogyColors.Success.copy(alpha = 0.16f)
                                                 isToday -> TrilogyColors.BgCard
                                                 else -> Color.Transparent
                                             }
@@ -912,7 +1080,7 @@ private fun PlanItemCard(
     val d = rec.data
     val title = d.optString("name", "(Tanpa judul)")
     val planType = d.optString("plan_type", "Tanpa Tenggat")
-    val dt = d.optString("target_datetime", "").replace("T", " ").take(16)
+    val dt = d.optString("target_datetime", "").let { if (it == "null") "" else it }.replace("T", " ").take(16)
     val ymd = extractYmd(dt)
     val done = d.optString("status", "") == "Done"
     val overdue = !done && ymd.isNotEmpty() && ymd < todayYmd()
@@ -1035,6 +1203,23 @@ private fun PlanItemCard(
                         Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(15.dp), tint = TrilogyColors.Danger)
                         Spacer(Modifier.width(4.dp))
                         Text("Hapus", fontSize = 11.sp, color = TrilogyColors.Danger)
+                    }
+                }
+                val onSnoozePlan = LocalPlanSnoozeTrigger.current
+                if (!done) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(onClick = { onSnoozePlan(rec, 1) }) {
+                            Text("Besok", fontSize = 10.sp)
+                        }
+                        OutlinedButton(onClick = { onSnoozePlan(rec, 2) }) {
+                            Text("Lusa", fontSize = 10.sp)
+                        }
+                        OutlinedButton(onClick = {
+                            val daysToMon = (8 - LocalDate.now().dayOfWeek.value).let { if (it > 7) it - 7 else it }
+                            onSnoozePlan(rec, daysToMon)
+                        }) {
+                            Text("Senin", fontSize = 10.sp)
+                        }
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1367,5 +1552,16 @@ private fun EmptyNote(text: String) {
 private fun PlanerEmptyNotePreview() {
     TrilogyTheme {
         EmptyNote("Tidak ada rencana aktif untuk hari ini.")
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFF0C0A0D)
+@Composable
+private fun PlanerLoadMeterPreview() {
+    TrilogyTheme {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            DailyLoadMeterCard(totalEstMin = 210, capacityMin = 360)
+            DailyLoadMeterCard(totalEstMin = 420, capacityMin = 360)
+        }
     }
 }
