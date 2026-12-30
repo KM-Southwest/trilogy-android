@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -30,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.trilogy.workspace.ui.theme.TrilogyColors
@@ -43,20 +45,45 @@ private data class TableSnapshot(
 
 @Composable
 fun InteractiveTableDialog(
+    initialJson: String? = null,
     onDismiss: () -> Unit,
     onSave: (tableJson: String) -> Unit
 ) {
-    val rows = remember {
-        mutableStateListOf(
-            mutableStateListOf("Kolom 1", "Kolom 2", "Kolom 3"),
-            mutableStateListOf("", "", ""),
-            mutableStateListOf("", "", ""),
-        )
+    val rows = remember(initialJson) {
+        val list = mutableStateListOf<androidx.compose.runtime.snapshots.SnapshotStateList<String>>()
+        val parsed = initialJson?.let { try { JSONObject(it) } catch (_: Exception) { null } }
+        val cellsArr = parsed?.optJSONArray("cells")
+        if (cellsArr != null && cellsArr.length() > 0) {
+            for (r in 0 until cellsArr.length()) {
+                val rArr = cellsArr.optJSONArray(r) ?: continue
+                val rowList = mutableStateListOf<String>()
+                for (c in 0 until rArr.length()) rowList.add(rArr.optString(c, ""))
+                if (rowList.isNotEmpty()) list.add(rowList)
+            }
+        }
+        if (list.isEmpty()) {
+            list.add(mutableStateListOf("Kolom 1", "Kolom 2", "Kolom 3"))
+            list.add(mutableStateListOf("", "", ""))
+            list.add(mutableStateListOf("", "", ""))
+        }
+        list
     }
-    var selR by remember { mutableIntStateOf(0) }
-    var selC by remember { mutableIntStateOf(0) }
-    var editText by remember { mutableStateOf(rows[0][0]) }
-    var merges by remember { mutableStateOf(mapOf<String, Pair<Int, Int>>()) }
+    var selR by remember(initialJson) { mutableIntStateOf(0) }
+    var selC by remember(initialJson) { mutableIntStateOf(0) }
+    var editText by remember(initialJson) { mutableStateOf(rows.firstOrNull()?.firstOrNull() ?: "") }
+    var merges by remember(initialJson) {
+        val m = mutableMapOf<String, Pair<Int, Int>>()
+        val parsed = initialJson?.let { try { JSONObject(it) } catch (_: Exception) { null } }
+        val mArr = parsed?.optJSONArray("merges")
+        if (mArr != null) {
+            for (i in 0 until mArr.length()) {
+                val o = mArr.optJSONObject(i) ?: continue
+                m["${o.optInt("row")},${o.optInt("col")}"] =
+                    o.optInt("rowspan", 1).coerceAtLeast(1) to o.optInt("colspan", 1).coerceAtLeast(1)
+            }
+        }
+        mutableStateOf(m.toMap())
+    }
     val undoStack = remember { mutableStateListOf<TableSnapshot>() }
     val redoStack = remember { mutableStateListOf<TableSnapshot>() }
 
@@ -81,12 +108,22 @@ fun InteractiveTableDialog(
         editText = rows.getOrNull(selR)?.getOrNull(selC) ?: ""
     }
 
+    fun applyText(next: String) {
+        if (editText != next) pushUndo()
+        editText = next
+        if (selR in rows.indices && selC in rows[selR].indices) rows[selR][selC] = next
+    }
+
+    val colCount = rows.firstOrNull()?.size ?: 1
+    val gridSnapshot = rows.map { it.toList() }
+    val selectedRef = "${CatatanFormulaEngine.colIndexToLetters(selC)}${selR + 1}"
+
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = TrilogyColors.BgSurface,
         title = {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Tabel Interaktif", color = TrilogyColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Text(if (initialJson != null) "Edit Tabel" else "Tabel Interaktif", color = TrilogyColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton(enabled = undoStack.isNotEmpty(), onClick = {
                         redoStack.add(TableSnapshot(rows.map { it.toList() }, merges.toMap()))
@@ -100,7 +137,7 @@ fun InteractiveTableDialog(
             }
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     OutlinedButton(onClick = {
                         pushUndo()
@@ -127,7 +164,6 @@ fun InteractiveTableDialog(
                 Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     OutlinedButton(onClick = {
                         val key = "$selR,$selC"
-                        val colCount = rows.firstOrNull()?.size ?: 1
                         if (selC + 1 < colCount) {
                             pushUndo()
                             val (rs, cs) = merges[key] ?: (1 to 1)
@@ -151,12 +187,60 @@ fun InteractiveTableDialog(
                     }) { Text("Unmerge", fontSize = 10.sp) }
                 }
 
+                // Quick formula & checklist token chips
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    val colL = CatatanFormulaEngine.colIndexToLetters(selC)
+                    listOf(
+                        "SUM" to "=SUM(${colL}2:${colL}${(selR).coerceAtLeast(2)})",
+                        "AVG" to "=AVG(${colL}2:${colL}${(selR).coerceAtLeast(2)})",
+                        "COUNT" to "=COUNT(${colL}2:${colL}${(selR).coerceAtLeast(2)})",
+                        "IF" to "=IF(${colL}2>0,\"Ya\",\"Tidak\")",
+                        "☐" to "☐",
+                        "☑" to "☑",
+                    ).forEach { (label, snip) ->
+                        FilterChip(
+                            selected = false,
+                            onClick = { applyText(snip) },
+                            label = { Text(label, fontSize = 10.sp) }
+                        )
+                    }
+                }
+
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState())
                         .border(1.dp, TrilogyColors.BgCard, RoundedCornerShape(8.dp))
                 ) {
+                    // Column letter header
+                    Row {
+                        Box(
+                            modifier = Modifier
+                                .width(28.dp)
+                                .background(TrilogyColors.BgRoot)
+                                .border(0.5.dp, TrilogyColors.TextMuted.copy(alpha = 0.25f))
+                                .padding(vertical = 4.dp),
+                            contentAlignment = Alignment.Center
+                        ) { Text("#", fontSize = 9.sp, color = TrilogyColors.TextMuted) }
+                        for (c in 0 until colCount) {
+                            Box(
+                                modifier = Modifier
+                                    .width(84.dp)
+                                    .background(TrilogyColors.BgRoot)
+                                    .border(0.5.dp, TrilogyColors.TextMuted.copy(alpha = 0.25f))
+                                    .padding(vertical = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    CatatanFormulaEngine.colIndexToLetters(c),
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (c == selC) TrilogyColors.CatatanYellow else TrilogyColors.TextMuted
+                                )
+                            }
+                        }
+                    }
+
                     val hidden = mutableSetOf<String>()
                     merges.forEach { (k, span) ->
                         val p = k.split(",")
@@ -171,10 +255,28 @@ fun InteractiveTableDialog(
                     }
                     rows.forEachIndexed { r, row ->
                         Row {
+                            Box(
+                                modifier = Modifier
+                                    .width(28.dp)
+                                    .background(TrilogyColors.BgRoot)
+                                    .border(0.5.dp, TrilogyColors.TextMuted.copy(alpha = 0.25f))
+                                    .padding(vertical = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    "${r + 1}",
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (r == selR) TrilogyColors.CatatanYellow else TrilogyColors.TextMuted
+                                )
+                            }
                             for (c in row.indices) {
                                 if ("$r,$c" in hidden) continue
                                 val (rs, cs) = merges["$r,$c"] ?: (1 to 1)
                                 val isSel = r == selR && c == selC
+                                val rawVal = row[c]
+                                val isFormula = rawVal.trim().startsWith("=")
+                                val dispVal = if (isFormula) CatatanFormulaEngine.evaluateCellDisplay(rawVal, gridSnapshot) else rawVal
                                 val cellC = c
                                 Box(
                                     modifier = Modifier
@@ -183,6 +285,7 @@ fun InteractiveTableDialog(
                                             when {
                                                 isSel -> TrilogyColors.Accent.copy(alpha = 0.55f)
                                                 r == 0 -> TrilogyColors.BgCard
+                                                isFormula -> TrilogyColors.Ok.copy(alpha = 0.14f)
                                                 else -> TrilogyColors.BgInput
                                             }
                                         )
@@ -193,10 +296,17 @@ fun InteractiveTableDialog(
                                 ) {
                                     val badge = if (rs > 1 || cs > 1) " [${rs}\u00D7$cs]" else ""
                                     Text(
-                                        (row[cellC].ifEmpty { if (r == 0) "Header" else "\u00B7" }) + badge,
+                                        (dispVal.ifEmpty { if (r == 0) "Header" else "\u00B7" }) + badge,
                                         fontSize = 11.sp,
-                                        fontWeight = if (r == 0) FontWeight.Bold else FontWeight.Normal,
-                                        color = if (row[cellC].isEmpty()) TrilogyColors.TextMuted else TrilogyColors.TextPrimary
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        fontWeight = if (r == 0 || isFormula) FontWeight.Bold else FontWeight.Normal,
+                                        color = when {
+                                            dispVal.startsWith("#") && isFormula -> TrilogyColors.Danger
+                                            isFormula -> TrilogyColors.Ok
+                                            rawVal.isEmpty() -> TrilogyColors.TextMuted
+                                            else -> TrilogyColors.TextPrimary
+                                        }
                                     )
                                 }
                             }
@@ -204,14 +314,20 @@ fun InteractiveTableDialog(
                     }
                 }
 
+                if (editText.trim().startsWith("=")) {
+                    val computed = CatatanFormulaEngine.evaluateCellDisplay(editText, gridSnapshot)
+                    Text(
+                        "fx [$selectedRef] → $computed",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (computed.startsWith("#")) TrilogyColors.Danger else TrilogyColors.Ok
+                    )
+                }
+
                 OutlinedTextField(
                     value = editText,
-                    onValueChange = {
-                        if (editText != it) pushUndo()
-                        editText = it
-                        if (selR in rows.indices && selC in rows[selR].indices) rows[selR][selC] = it
-                    },
-                    label = { Text("Edit Sel [Baris ${selR + 1}, Kolom ${selC + 1}]") },
+                    onValueChange = { applyText(it) },
+                    label = { Text("Sel $selectedRef (dukung =SUM, =AVG, =IF, ☐/☑)") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true
                 )

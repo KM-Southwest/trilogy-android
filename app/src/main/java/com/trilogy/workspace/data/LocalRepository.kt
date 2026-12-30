@@ -99,6 +99,22 @@ class LocalRepository(context: Context) {
     }
 
     @Synchronized
+    fun restore(mod: String, table: String, syncId: String) {
+        val k = keyOf(mod, table, syncId)
+        val existing = records[k] ?: return
+        val now = Instant.now().toString()
+        records[k] = existing.copy(updatedAt = now, isDirty = true, deletedAt = null)
+        save()
+    }
+
+    @Synchronized
+    fun listDeleted(mod: String, table: String): List<LocalRecord> =
+        records.values.filter {
+            it.moduleKey == mod && it.tableName == table &&
+                it.deletedAt != null && it.deletedAt.isNotBlank() && it.deletedAt != "null"
+        }.sortedByDescending { it.deletedAt }
+
+    @Synchronized
     fun markClean(mod: String, table: String, syncId: String) {
         val k = keyOf(mod, table, syncId)
         val existing = records[k] ?: return

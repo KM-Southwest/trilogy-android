@@ -3,6 +3,9 @@ package com.trilogy.workspace.ui.screens
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,16 +13,25 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.trilogy.workspace.data.LocalRecord
@@ -30,14 +42,30 @@ import kotlin.math.sin
 /**
  * Knowledge Graph Native (Compose Canvas) untuk memvisualisasikan
  * relasi antar halaman Catatan via sintaks `[[Judul Halaman]]`.
+ * Mendukung filter per Notebook, pinch-to-zoom/pan, serta inspeksi Backlinks.
  */
 @Composable
 fun KnowledgeGraphDialog(
     pages: List<LocalRecord>,
+    notebooks: List<LocalRecord> = emptyList(),
     onDismiss: () -> Unit,
     onSelectPage: (LocalRecord) -> Unit,
 ) {
-    val visiblePages = remember(pages) { pages.take(18) }
+    var selectedNbUid by remember { mutableStateOf("ALL") }
+    var focusedPage by remember { mutableStateOf<LocalRecord?>(null) }
+    var scale by remember { mutableFloatStateOf(1f) }
+    var panOffset by remember { mutableStateOf(Offset.Zero) }
+    val transformState = rememberTransformableState { zoomChange, panChange, _ ->
+        scale = (scale * zoomChange).coerceIn(0.6f, 3.0f)
+        panOffset += panChange
+    }
+
+    val filteredPages = remember(pages, selectedNbUid) {
+        if (selectedNbUid == "ALL") pages else pages.filter {
+            it.data.optString("notebook_uid", "") == selectedNbUid
+        }
+    }
+    val visiblePages = remember(filteredPages) { filteredPages.take(24) }
     val edges = remember(visiblePages) {
         val linkRegex = Regex("\\[\\[([^\\]]+)]]")
         val idxByTitle = visiblePages.mapIndexedNotNull { idx, rec ->
@@ -55,27 +83,70 @@ fun KnowledgeGraphDialog(
         list.distinct()
     }
 
+    val focusedIdx = focusedPage?.let { fp -> visiblePages.indexOfFirst { it.syncId == fp.syncId } } ?: -1
+    val backlinks = if (focusedIdx >= 0) edges.filter { it.second == focusedIdx }.mapNotNull { visiblePages.getOrNull(it.first) } else emptyList()
+    val outgoing = if (focusedIdx >= 0) edges.filter { it.first == focusedIdx }.mapNotNull { visiblePages.getOrNull(it.second) } else emptyList()
+
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = TrilogyColors.BgSurface,
         title = {
-            Text(
-                "Knowledge Graph (${visiblePages.size} node · ${edges.size} relasi)",
-                color = TrilogyColors.TextPrimary,
-                fontWeight = FontWeight.Bold,
-                fontSize = 15.sp
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "Graph (${visiblePages.size} node · ${edges.size} relasi)",
+                    color = TrilogyColors.TextPrimary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp
+                )
+                TextButton(onClick = { scale = 1f; panOffset = Offset.Zero }) {
+                    Text("Reset", fontSize = 11.sp)
+                }
+            }
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (notebooks.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilterChip(
+                            selected = selectedNbUid == "ALL",
+                            onClick = { selectedNbUid = "ALL"; focusedPage = null },
+                            label = { Text("Semua", fontSize = 10.sp) }
+                        )
+                        notebooks.forEach { nb ->
+                            val nbName = nb.data.optString("title", nb.data.optString("name", "NB"))
+                            FilterChip(
+                                selected = selectedNbUid == nb.syncId,
+                                onClick = { selectedNbUid = nb.syncId; focusedPage = null },
+                                label = { Text(nbName.take(14), fontSize = 10.sp) }
+                            )
+                        }
+                    }
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(220.dp)
+                        .height(210.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(TrilogyColors.BgInput)
+                        .transformable(transformState)
                 ) {
-                    Canvas(modifier = Modifier.matchParentSize()) {
+                    Canvas(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .graphicsLayer(
+                                scaleX = scale,
+                                scaleY = scale,
+                                translationX = panOffset.x,
+                                translationY = panOffset.y
+                            )
+                    ) {
                         val n = visiblePages.size
                         if (n == 0) return@Canvas
                         val cx = size.width / 2f
@@ -87,43 +158,101 @@ fun KnowledgeGraphDialog(
                             Offset((cx + rx * cos(angle)).toFloat(), (cy + ry * sin(angle)).toFloat())
                         }
                         edges.forEach { (a, b) ->
+                            val highlighted = focusedIdx >= 0 && (a == focusedIdx || b == focusedIdx)
                             drawLine(
-                                color = TrilogyColors.CatatanYellow.copy(alpha = 0.55f),
+                                color = if (highlighted) TrilogyColors.CatatanYellow else TrilogyColors.CatatanYellow.copy(alpha = 0.40f),
                                 start = pts[a],
                                 end = pts[b],
-                                strokeWidth = 2.5f
+                                strokeWidth = if (highlighted) 3.8f else 2f
                             )
                         }
                         pts.forEachIndexed { idx, p ->
+                            val isFocus = idx == focusedIdx
                             val linked = edges.any { it.first == idx || it.second == idx }
                             drawCircle(
-                                color = if (linked) TrilogyColors.CatatanYellow else TrilogyColors.Secondary,
-                                radius = if (linked) 11f else 8f,
+                                color = when {
+                                    isFocus -> TrilogyColors.AccentBright
+                                    linked -> TrilogyColors.CatatanYellow
+                                    else -> TrilogyColors.Secondary
+                                },
+                                radius = when {
+                                    isFocus -> 15f
+                                    linked -> 11f
+                                    else -> 8f
+                                },
                                 center = p
                             )
                         }
                     }
                 }
                 Text(
-                    "Gunakan [[Judul Halaman]] di isi catatan untuk membuat tautan antar node.",
-                    fontSize = 11.sp,
+                    "Pinch/drag untuk zoom & geser. Gunakan [[Judul Halaman]] untuk menautkan.",
+                    fontSize = 10.sp,
                     color = TrilogyColors.TextMuted
                 )
+
+                if (focusedPage != null) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(TrilogyColors.BgCard)
+                            .padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            focusedPage!!.data.optString("title", "Halaman"),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TrilogyColors.CatatanYellow
+                        )
+                        Text(
+                            "← Backlinks (${backlinks.size}): ${backlinks.joinToString(", ") { it.data.optString("title", "?") }.ifEmpty { "Belum ada" }}",
+                            fontSize = 10.sp,
+                            color = TrilogyColors.TextMuted,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            "→ Tautan keluar (${outgoing.size}): ${outgoing.joinToString(", ") { it.data.optString("title", "?") }.ifEmpty { "Belum ada" }}",
+                            fontSize = 10.sp,
+                            color = TrilogyColors.TextMuted,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        TextButton(onClick = { onSelectPage(focusedPage!!); onDismiss() }) {
+                            Text("Buka Halaman Ini", fontSize = 11.sp, color = TrilogyColors.Ok)
+                        }
+                    }
+                }
+
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     visiblePages.take(6).forEach { rec ->
+                        val active = focusedPage?.syncId == rec.syncId
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(TrilogyColors.BgCard)
-                                .clickable { onSelectPage(rec); onDismiss() }
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .background(if (active) TrilogyColors.Accent.copy(alpha = 0.45f) else TrilogyColors.BgCard)
+                                .clickable {
+                                    if (active) {
+                                        onSelectPage(rec)
+                                        onDismiss()
+                                    } else {
+                                        focusedPage = rec
+                                    }
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
                                 rec.data.optString("title", "Halaman"),
-                                fontSize = 12.sp,
-                                color = TrilogyColors.TextPrimary
+                                fontSize = 11.sp,
+                                color = TrilogyColors.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
+                            Text(if (active) "Buka" else "Cek", fontSize = 10.sp, color = TrilogyColors.CatatanYellow)
                         }
                     }
                 }

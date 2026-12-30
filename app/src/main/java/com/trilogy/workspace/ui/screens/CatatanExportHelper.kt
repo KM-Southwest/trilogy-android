@@ -4,10 +4,15 @@ import android.content.ContentValues
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.pdf.PdfDocument
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import com.trilogy.workspace.data.LocalRecord
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.time.LocalDate
@@ -49,33 +54,165 @@ object CatatanExportHelper {
         return saveToDownloads(context, "Trilogy_${safeName(title)}_${LocalDate.now()}.html", "text/html", html.toByteArray(Charsets.UTF_8))
     }
 
-    fun exportPdf(context: Context, title: String, body: String): Result<String> {
+    fun exportPdf(context: Context, title: String, body: String): Result<String> =
+        exportVisualPdf(context, title, body, emptyList())
+
+    /**
+     * Ekspor PDF visual: merender judul, teks, heading, token checklist (☐ / ☑),
+     * grid tabel (dengan evaluasi formula read-only), serta coretan ink langsung ke halaman PDF.
+     */
+    fun exportVisualPdf(
+        context: Context,
+        title: String,
+        body: String,
+        blocks: List<LocalRecord>
+    ): Result<String> {
         return try {
             val doc = PdfDocument()
             val titlePaint = Paint().apply { color = Color.parseColor("#7E1E3A"); textSize = 18f; isFakeBoldText = true; isAntiAlias = true }
+            val h1Paint = Paint().apply { color = Color.parseColor("#4A192C"); textSize = 13.5f; isFakeBoldText = true; isAntiAlias = true }
             val textPaint = Paint().apply { color = Color.parseColor("#222222"); textSize = 11f; isAntiAlias = true }
+            val mutedPaint = Paint().apply { color = Color.parseColor("#666666"); textSize = 9.5f; isAntiAlias = true }
+            val linePaint = Paint().apply { color = Color.parseColor("#CCCCCC"); strokeWidth = 0.8f; style = Paint.Style.STROKE }
+            val hdrFillPaint = Paint().apply { color = Color.parseColor("#EFE5E8"); style = Paint.Style.FILL }
+
             var pageNum = 1
             var page = doc.startPage(PdfDocument.PageInfo.Builder(595, 842, pageNum).create())
             var c = page.canvas
             var y = 56f
-            c.drawText(title.ifBlank { "Catatan" }, 40f, y, titlePaint)
-            y += 28f
-            body.split("\n").forEach { rawLine ->
-                val chunks = if (rawLine.isEmpty()) listOf("") else rawLine.chunked(82)
-                chunks.forEach { chunk ->
-                    if (y > 800f) {
-                        doc.finishPage(page)
-                        pageNum++
-                        page = doc.startPage(PdfDocument.PageInfo.Builder(595, 842, pageNum).create())
-                        c = page.canvas
-                        y = 48f
-                    }
-                    c.drawText(chunk, 40f, y, textPaint)
-                    y += 16f
+
+            fun newPageIfNeeded(requiredHeight: Float) {
+                if (y + requiredHeight > 800f) {
+                    doc.finishPage(page)
+                    pageNum++
+                    page = doc.startPage(PdfDocument.PageInfo.Builder(595, 842, pageNum).create())
+                    c = page.canvas
+                    y = 48f
                 }
             }
+
+            c.drawText(title.ifBlank { "Catatan" }, 40f, y, titlePaint)
+            y += 10f
+            c.drawLine(40f, y, 555f, y, linePaint)
+            y += 20f
+
+            body.split("\n").forEach { rawLine ->
+                if (rawLine.trimStart().startsWith("# ")) {
+                    newPageIfNeeded(22f)
+                    c.drawText(rawLine.trimStart().removePrefix("# "), 40f, y, h1Paint)
+                    y += 20f
+                } else {
+                    val chunks = if (rawLine.isEmpty()) listOf("") else rawLine.chunked(82)
+                    chunks.forEach { chunk ->
+                        newPageIfNeeded(16f)
+                        c.drawText(chunk, 40f, y, textPaint)
+                        y += 15f
+                    }
+                }
+            }
+
+            blocks.forEach { b ->
+                val kind = b.data.optString("block_type", b.data.optString("type", "block"))
+                val raw = b.data.optString("content", b.data.optString("data_json", ""))
+                y += 10f
+                newPageIfNeeded(30f)
+                c.drawText("[${kind.uppercase()}]", 40f, y, mutedPaint)
+                y += 10f
+
+                when (kind) {
+                    "table" -> {
+                        val parsed = try { JSONObject(raw) } catch (_: Exception) { null }
+                        val cellsArr = parsed?.optJSONArray("cells")
+                        if (cellsArr != null && cellsArr.length() > 0) {
+                            val grid = mutableListOf<List<String>>()
+                            for (r in 0 until cellsArr.length()) {
+                                val rArr = cellsArr.optJSONArray(r) ?: continue
+                                val cols = mutableListOf<String>()
+                                for (col in 0 until rArr.length()) cols.add(rArr.optString(col, ""))
+                                grid.add(cols)
+                            }
+                            val maxCols = (grid.maxOfOrNull { it.size } ?: 1).coerceAtLeast(1)
+                            val colW = (515f / maxCols).coerceAtMost(170f)
+                            val rowH = 20f
+                            grid.forEachIndexed { rIdx, row ->
+                                newPageIfNeeded(rowH + 4f)
+                                if (rIdx == 0) {
+                                    c.drawRect(40f, y, 40f + colW * maxCols, y + rowH, hdrFillPaint)
+                                }
+                                row.forEachIndexed { colIdx, cellVal ->
+                                    val disp = if (cellVal.trim().startsWith("=")) {
+                                        CatatanFormulaEngine.evaluateCellDisplay(cellVal, grid)
+                                    } else cellVal
+                                    val x = 40f + colIdx * colW
+                                    c.drawRect(x, y, x + colW, y + rowH, linePaint)
+                                    val p = if (rIdx == 0) Paint(textPaint).apply { isFakeBoldText = true; textSize = 9.5f }
+                                    else Paint(textPaint).apply { textSize = 9.5f }
+                                    c.drawText(disp.take(22), x + 4f, y + 13.5f, p)
+                                }
+                                y += rowH
+                            }
+                        }
+                    }
+                    "ink", "pdf_ink" -> {
+                        val arr = try { JSONArray(raw) } catch (_: Exception) { null }
+                        if (arr != null && arr.length() > 0) {
+                            val boxH = 140f
+                            newPageIfNeeded(boxH + 8f)
+                            val bgPaint = Paint().apply { color = Color.parseColor("#F9F7F8"); style = Paint.Style.FILL }
+                            c.drawRect(40f, y, 555f, y + boxH, bgPaint)
+                            c.drawRect(40f, y, 555f, y + boxH, linePaint)
+
+                            var maxX = 1f
+                            var maxY = 1f
+                            for (i in 0 until arr.length()) {
+                                val pts = arr.optJSONObject(i)?.optJSONArray("points") ?: continue
+                                for (j in 0 until pts.length()) {
+                                    val p = pts.optJSONArray(j) ?: continue
+                                    maxX = maxOf(maxX, p.optDouble(0).toFloat())
+                                    maxY = maxOf(maxY, p.optDouble(1).toFloat())
+                                }
+                            }
+                            val scale = minOf(500f / maxX, (boxH - 16f) / maxY)
+                            for (i in 0 until arr.length()) {
+                                val o = arr.optJSONObject(i) ?: continue
+                                val pts = o.optJSONArray("points") ?: continue
+                                if (pts.length() < 2) continue
+                                val colStr = o.optString("color", "#7E1E3A")
+                                val strokeCol = try { Color.parseColor(colStr) } catch (_: Exception) { Color.parseColor("#7E1E3A") }
+                                val strokePaint = Paint().apply {
+                                    color = strokeCol
+                                    strokeWidth = (o.optDouble("width", 4.0).toFloat() * scale).coerceAtLeast(1.2f)
+                                    style = Paint.Style.STROKE
+                                    strokeCap = Paint.Cap.ROUND
+                                    strokeJoin = Paint.Join.ROUND
+                                    isAntiAlias = true
+                                }
+                                val path = Path()
+                                val p0 = pts.optJSONArray(0) ?: continue
+                                path.moveTo(48f + p0.optDouble(0).toFloat() * scale, y + 8f + p0.optDouble(1).toFloat() * scale)
+                                for (j in 1 until pts.length()) {
+                                    val pj = pts.optJSONArray(j) ?: continue
+                                    path.lineTo(48f + pj.optDouble(0).toFloat() * scale, y + 8f + pj.optDouble(1).toFloat() * scale)
+                                }
+                                c.drawPath(path, strokePaint)
+                            }
+                            y += boxH + 6f
+                        }
+                    }
+                    else -> {
+                        raw.split("\n").forEach { ln ->
+                            ln.chunked(84).forEach { chunk ->
+                                newPageIfNeeded(15f)
+                                c.drawText(chunk, 40f, y, textPaint)
+                                y += 14f
+                            }
+                        }
+                    }
+                }
+            }
+
             doc.finishPage(page)
-            val baos = java.io.ByteArrayOutputStream()
+            val baos = ByteArrayOutputStream()
             doc.writeTo(baos)
             doc.close()
             saveToDownloads(context, "Trilogy_${safeName(title)}_${LocalDate.now()}.pdf", "application/pdf", baos.toByteArray())

@@ -66,6 +66,7 @@ import org.json.JSONObject
  */
 @Composable
 fun PdfViewerDialog(
+    initialNote: String = "",
     onDismiss: () -> Unit,
     onSaveAnnotation: (pdfName: String, pageIndex: Int, note: String, inkJson: String) -> Unit
 ) {
@@ -75,11 +76,12 @@ fun PdfViewerDialog(
     var pageCount by remember { mutableIntStateOf(0) }
     var renderedBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var errorMsg by remember { mutableStateOf("") }
-    var annotationNote by remember { mutableStateOf("") }
+    var annotationNote by remember(initialNote) { mutableStateOf(initialNote) }
 
     var pfdHolder by remember { mutableStateOf<ParcelFileDescriptor?>(null) }
     var rendererHolder by remember { mutableStateOf<PdfRenderer?>(null) }
     val overlayStrokes = remember { mutableStateListOf<List<Offset>>() }
+    val redoStrokes = remember { mutableStateListOf<List<Offset>>() }
     var activeStroke by remember { mutableStateOf<List<Offset>>(emptyList()) }
     var drawMode by remember { mutableStateOf(false) }
 
@@ -185,11 +187,20 @@ fun PdfViewerDialog(
                                 Text(if (drawMode) "Stabilo Aktif ✎" else "Coret di PDF", fontSize = 11.sp)
                             }
                             if (overlayStrokes.isNotEmpty()) {
-                                OutlinedButton(onClick = { overlayStrokes.removeAt(overlayStrokes.lastIndex) }) {
+                                OutlinedButton(onClick = {
+                                    redoStrokes.add(overlayStrokes.removeAt(overlayStrokes.lastIndex))
+                                }) {
                                     Text("Undo", fontSize = 11.sp)
                                 }
-                                OutlinedButton(onClick = { overlayStrokes.clear() }) {
+                                OutlinedButton(onClick = { overlayStrokes.clear(); redoStrokes.clear() }) {
                                     Text("Bersihkan", fontSize = 11.sp)
+                                }
+                            }
+                            if (redoStrokes.isNotEmpty()) {
+                                OutlinedButton(onClick = {
+                                    overlayStrokes.add(redoStrokes.removeAt(redoStrokes.lastIndex))
+                                }) {
+                                    Text("Redo", fontSize = 11.sp)
                                 }
                             }
                         }
@@ -220,7 +231,10 @@ fun PdfViewerDialog(
                                                         activeStroke = activeStroke + change.position
                                                     },
                                                     onDragEnd = {
-                                                        if (activeStroke.size > 1) overlayStrokes.add(activeStroke)
+                                                        if (activeStroke.size > 1) {
+                                                            overlayStrokes.add(activeStroke)
+                                                            redoStrokes.clear()
+                                                        }
                                                         activeStroke = emptyList()
                                                     },
                                                     onDragCancel = { activeStroke = emptyList() }
