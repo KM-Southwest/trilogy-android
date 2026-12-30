@@ -34,6 +34,16 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <service
+            android:name=".notification.FinanceNotificationListener"
+            android:exported="true"
+            android:label="Trilogy Deteksi Transaksi Lokal"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
         <receiver
             android:name=".widget.TrilogyHomeWidget"
             android:exported="true"

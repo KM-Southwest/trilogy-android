@@ -90,6 +90,7 @@ fun SummaryInteractiveDashboard(
     categories: List<JSONObject>,
     debts: List<LocalRecord>,
     recvs: List<LocalRecord>,
+    investments: List<LocalRecord> = emptyList(),
     dateFrom: String,
     dateTo: String,
     onDateFromChange: (String) -> Unit,
@@ -100,6 +101,7 @@ fun SummaryInteractiveDashboard(
     var valMode by remember { mutableStateOf("both") } // nominal, percent, both
     var rangeMode by remember { mutableStateOf("all") } // all, this_month, last_30, this_year, custom
     var excludeDebtRecv by remember { mutableStateOf(false) }
+    var showConvertedIdr by remember { mutableStateOf(true) }
 
     val datasetOptions = listOf(
         "in_vs_ex" to "Keluar vs Masuk",
@@ -210,15 +212,62 @@ fun SummaryInteractiveDashboard(
     }
 
     val liquidAssets = accountBalances.values.sum()
+    val investmentMarket = remember(investments) {
+        investments.sumOf { rec ->
+            val d = rec.data
+            val qty = d.optDouble("quantity", 1.0)
+            val curPrice = d.optDouble("current_price", d.optDouble("market_value", 0.0))
+            val rate = d.optDouble("rate_to_idr", 1.0).let { if (it > 0.0) it else 1.0 }
+            qty * curPrice * rate
+        }
+    }
     val activeRecv = recvs.filter { cleanJsonStr(it.data, "status").ifEmpty { "Aktif" } != "Lunas" }
         .sumOf { it.data.optDouble("principal_amount", 0.0) }
     val activeDebt = debts.filter { cleanJsonStr(it.data, "status").ifEmpty { "Aktif" } != "Lunas" }
         .sumOf { it.data.optDouble("remaining_amount", it.data.optDouble("principal_amount", it.data.optDouble("installment_amount", 0.0))) }
-    val netWorth = (liquidAssets + activeRecv) - activeDebt
+    val netWorth = (liquidAssets + investmentMarket + activeRecv) - activeDebt
     val income = filteredTxs.filter { cleanJsonStr(it.data, "tx_type") == "income" }
         .sumOf { it.data.optDouble("amount_idr", it.data.optDouble("amount", 0.0)) }
     val expense = filteredTxs.filter { cleanJsonStr(it.data, "tx_type") == "expense" }
         .sumOf { it.data.optDouble("amount_idr", it.data.optDouble("amount", 0.0)) }
+
+    // Burn Rate & MoM comparison (selalu dihitung dari bulan berjalan vs bulan lalu)
+    val curYm = today.toString().take(7)
+    val prevYm = today.minusMonths(1).toString().take(7)
+    val curMonthExp = remember(allTxs, curYm) {
+        allTxs.filter {
+            cleanJsonStr(it.data, "tx_type") == "expense" &&
+                cleanJsonStr(it.data, "occurred_at").ifEmpty { it.updatedAt }.startsWith(curYm)
+        }.sumOf { it.data.optDouble("amount_idr", it.data.optDouble("amount", 0.0)) }
+    }
+    val prevMonthExp = remember(allTxs, prevYm) {
+        allTxs.filter {
+            cleanJsonStr(it.data, "tx_type") == "expense" &&
+                cleanJsonStr(it.data, "occurred_at").ifEmpty { it.updatedAt }.startsWith(prevYm)
+        }.sumOf { it.data.optDouble("amount_idr", it.data.optDouble("amount", 0.0)) }
+    }
+    val dailyBurnRate = curMonthExp / today.dayOfMonth.coerceAtLeast(1)
+    val projectedMonthExp = dailyBurnRate * today.lengthOfMonth()
+    val expMomPct = if (prevMonthExp > 0.0) ((curMonthExp - prevMonthExp) / prevMonthExp * 100.0) else 0.0
+
+    // Grouping per mata uang asli untuk mode multi-mata uang fleksibel
+    val byCurrency = remember(filteredTxs) {
+        val m = linkedMapOf<String, Triple<Double, Double, Double>>() // incNative, expNative, netIdr
+        filteredTxs.forEach { rec ->
+            val d = rec.data
+            val cur = cleanJsonStr(d, "currency").ifEmpty { "Rp" }
+            val amtN = d.optDouble("amount", d.optDouble("amount_idr", 0.0))
+            val amtI = d.optDouble("amount_idr", amtN)
+            val t = cleanJsonStr(d, "tx_type")
+            val (iN, eN, nI) = m[cur] ?: Triple(0.0, 0.0, 0.0)
+            m[cur] = when (t) {
+                "income" -> Triple(iN + amtN, eN, nI + amtI)
+                "expense" -> Triple(iN, eN + amtN, nI - amtI)
+                else -> Triple(iN, eN, nI)
+            }
+        }
+        m
+    }
 
     // Skor Kesehatan Finansial (0-100)
     val savingsRate = if (income > 0.0) ((income - expense) / income * 100.0) else 0.0
@@ -253,6 +302,7 @@ fun SummaryInteractiveDashboard(
                 .mapIndexed { i, (k, v) -> ChartEntry(k, abs(v), if (v < 0) TrilogyColors.Danger else palette[i % palette.size]) }
             "assets_liabilities" -> listOf(
                 ChartEntry("Saldo Akun", liquidAssets.coerceAtLeast(0.0), TrilogyColors.Ok),
+                ChartEntry("Investasi", investmentMarket.coerceAtLeast(0.0), Color(0xFF60A5FA)),
                 ChartEntry("Piutang Aktif", activeRecv.coerceAtLeast(0.0), TrilogyColors.Secondary),
                 ChartEntry("Hutang Aktif", activeDebt.coerceAtLeast(0.0), TrilogyColors.Danger),
             ).filter { it.value > 0.0 }
@@ -305,10 +355,93 @@ fun SummaryInteractiveDashboard(
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         MiniKpiCard("Total Aset", fmtRp(liquidAssets), TrilogyColors.Ok)
+        MiniKpiCard("Investasi", fmtRp(investmentMarket), Color(0xFF60A5FA))
         MiniKpiCard("Liabilitas", fmtRp(activeDebt), TrilogyColors.Danger)
         MiniKpiCard("Net Worth", fmtRp(netWorth), if (netWorth >= 0) TrilogyColors.Secondary else TrilogyColors.Danger)
         MiniKpiCard("Pemasukan", fmtRp(income), TrilogyColors.Ok)
         MiniKpiCard("Pengeluaran", fmtRp(expense), TrilogyColors.Danger)
+    }
+
+    // --- Burn Rate Harian, Proyeksi & Komparasi MoM ---
+    Card(
+        colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
+        border = BorderStroke(1.dp, TrilogyColors.BorderSubtle),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Burn Rate & MoM ($curYm)", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TrilogyColors.Secondary)
+                Text(
+                    "${if (expMomPct >= 0) "+" else ""}${expMomPct.toInt()}% vs $prevYm",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (expMomPct <= 0) TrilogyColors.Ok else TrilogyColors.Danger,
+                    style = TextStyle(fontFeatureSettings = "tnum")
+                )
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Column {
+                    Text("Rata-rata / Hari", fontSize = 10.sp, color = TrilogyColors.TextMuted)
+                    Text(
+                        fmtRp(dailyBurnRate),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TrilogyColors.TextPrimary,
+                        style = TextStyle(fontFeatureSettings = "tnum")
+                    )
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text("Proyeksi Akhir Bulan", fontSize = 10.sp, color = TrilogyColors.TextMuted)
+                    Text(
+                        fmtRp(projectedMonthExp),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TrilogyColors.Warn,
+                        style = TextStyle(fontFeatureSettings = "tnum")
+                    )
+                }
+            }
+        }
+    }
+
+    // --- Multi-Mata Uang Fleksibel ---
+    if (byCurrency.size > 1 || (byCurrency.size == 1 && !byCurrency.containsKey("Rp"))) {
+        Card(
+            colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
+            border = BorderStroke(1.dp, TrilogyColors.BorderSubtle),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Ringkasan Multi-Mata Uang", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TrilogyColors.Secondary)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = showConvertedIdr, onCheckedChange = { showConvertedIdr = it })
+                        Text("Konversi Rp", fontSize = 10.sp, color = TrilogyColors.TextMuted)
+                    }
+                }
+                byCurrency.forEach { (cur, triple) ->
+                    val (incN, expN, netI) = triple
+                    val labelTxt = if (showConvertedIdr) {
+                        "Net ${fmtRp(netI)}"
+                    } else {
+                        val nf = NumberFormat.getNumberInstance(Locale("id", "ID")).apply { maximumFractionDigits = 2 }
+                        "+${nf.format(incN)} / -${nf.format(expN)} $cur"
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(cur, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TrilogyColors.TextPrimary)
+                        Text(
+                            labelTxt,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (netI >= 0) TrilogyColors.Ok else TrilogyColors.Danger,
+                            style = TextStyle(fontFeatureSettings = "tnum")
+                        )
+                    }
+                }
+            }
+        }
     }
 
     // --- Skor Kesehatan Finansial ---
@@ -329,8 +462,14 @@ fun SummaryInteractiveDashboard(
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("$healthScore", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = healthCol)
-                Text("/100", fontSize = 10.sp, color = TrilogyColors.TextMuted)
+                Text(
+                    "$healthScore",
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = healthCol,
+                    style = TextStyle(fontFeatureSettings = "tnum")
+                )
+                Text("/100", fontSize = 10.sp, color = TrilogyColors.TextMuted, style = TextStyle(fontFeatureSettings = "tnum"))
             }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("Skor Kesehatan Finansial", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TrilogyColors.TextPrimary)
@@ -346,6 +485,7 @@ fun SummaryInteractiveDashboard(
     // --- Full Customize Control Panel ---
     Card(
         colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
+        border = BorderStroke(1.dp, TrilogyColors.BorderSubtle),
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -413,6 +553,7 @@ fun SummaryInteractiveDashboard(
     val activeDatasetLabel = datasetOptions.firstOrNull { it.first == datasetKey }?.second ?: "Summary"
     Card(
         colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
+        border = BorderStroke(1.dp, TrilogyColors.BorderSubtle),
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -451,7 +592,13 @@ fun SummaryInteractiveDashboard(
                             if (isDonut) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                     Text("Total", fontSize = 10.sp, color = TrilogyColors.TextMuted)
-                                    Text(fmtRp(totalValue), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TrilogyColors.TextPrimary)
+                                    Text(
+                                        fmtRp(totalValue),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = TrilogyColors.TextPrimary,
+                                        style = TextStyle(fontFeatureSettings = "tnum")
+                                    )
                                 }
                             }
                         }
@@ -486,7 +633,13 @@ fun SummaryInteractiveDashboard(
                             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Text(e.label, fontSize = 11.sp, color = TrilogyColors.TextPrimary, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(formatValue(e.value), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = e.color)
+                                    Text(
+                                        formatValue(e.value),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = e.color,
+                                        style = TextStyle(fontFeatureSettings = "tnum")
+                                    )
                                 }
                                 LinearProgressIndicator(
                                     progress = { (e.value / maxV).toFloat().coerceIn(0f, 1f) },
@@ -513,7 +666,13 @@ fun SummaryInteractiveDashboard(
                             Spacer(Modifier.width(8.dp))
                             Text(labelWithCnt, fontSize = 12.sp, color = TrilogyColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        Text(formatValue(e.value), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = e.color)
+                        Text(
+                            formatValue(e.value),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = e.color,
+                            style = TextStyle(fontFeatureSettings = "tnum")
+                        )
                     }
                 }
             }
@@ -550,7 +709,7 @@ private fun CompactSelectBox(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = TrilogyColors.Secondary, modifier = Modifier.size(18.dp))
+            Icon(Icons.Filled.ArrowDropDown, contentDescription = "Buka pilihan $label", tint = TrilogyColors.Secondary, modifier = Modifier.size(18.dp))
         }
         DropdownMenu(
             expanded = expanded,

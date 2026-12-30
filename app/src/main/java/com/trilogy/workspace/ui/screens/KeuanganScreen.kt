@@ -86,7 +86,8 @@ fun KeuanganScreen(
     onDataChanged: (String) -> Unit
 ) {
     var activeTab by remember { mutableIntStateOf(0) }
-    val tabs = listOf("Catat Transaksi", "Komitmen Finansial", "Perencanaan & Budgeting", "Summary Interaktif", "Arsip Audit", "Coming Soon")
+    var privacyMode by remember { mutableStateOf(false) }
+    val tabs = listOf("Catat Transaksi", "Komitmen Finansial", "Perencanaan & Budgeting", "Summary Interaktif", "Arsip Audit", "Investasi & Alat", "Smart & Wrap", "Coming Soon")
 
     // Auto-run due monthly recurring transactions once per month in background
     LaunchedEffect(revision) {
@@ -122,9 +123,14 @@ fun KeuanganScreen(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Column {
-            Text("RISE WITH PURPOSE", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = TrilogyColors.TextPrimary)
-            Text("Manajemen Keuangan Pribadi Terarah", fontSize = 11.sp, color = TrilogyColors.TextMuted)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column {
+                Text("RISE WITH PURPOSE", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = TrilogyColors.TextPrimary)
+                Text("Manajemen Keuangan Pribadi Terarah", fontSize = 11.sp, color = TrilogyColors.TextMuted)
+            }
+            OutlinedButton(onClick = { privacyMode = !privacyMode }) {
+                Text(if (privacyMode) "Tampilkan Rp" else "Sembunyi Rp", fontSize = 10.sp)
+            }
         }
 
         Row(
@@ -146,6 +152,8 @@ fun KeuanganScreen(
             2 -> PlanningTab(repo, revision, onDataChanged)
             3 -> SummaryTab(repo, revision)
             4 -> AuditTab(repo, revision, onDataChanged)
+            5 -> KeuanganToolsTab(repo, revision, onDataChanged)
+            6 -> KeuanganSmartWrapTab(repo, revision, privacyMode, onDataChanged)
             else -> ComingSoonTab()
         }
     }
@@ -1010,6 +1018,7 @@ private fun SummaryTab(repo: LocalRepository, revision: Int) {
     val categoriesForDash = remember(revision) { repo.list("keuangan", "categories").map { it.data } }
     val debtsForDash = remember(revision) { repo.list("keuangan", "debts") }
     val recvsForDash = remember(revision) { repo.list("keuangan", "receivables") }
+    val investmentsForDash = remember(revision) { repo.list("keuangan", "investments") }
 
     SummaryInteractiveDashboard(
         allTxs = allTxs,
@@ -1017,6 +1026,7 @@ private fun SummaryTab(repo: LocalRepository, revision: Int) {
         categories = categoriesForDash,
         debts = debtsForDash,
         recvs = recvsForDash,
+        investments = investmentsForDash,
         dateFrom = dateFrom,
         dateTo = dateTo,
         onDateFromChange = { dateFrom = it },
@@ -1326,10 +1336,11 @@ private fun SummaryTab(repo: LocalRepository, revision: Int) {
 @Composable
 private fun ComingSoonTab() {
     val roadmap = listOf(
-        "Sinkronisasi Kurs Otomatis" to "Ambil nilai tukar real-time USD/EUR/SGD/JPY/MYR ke IDR dari API publik.",
-        "Integrasi Rekening / E-Wallet" to "Deteksi notifikasi transaksi masuk/keluar otomatis (opsional, 100% lokal).",
-        "Anggaran Pintar & Prediksi" to "Peringatan saat pengeluaran kategori mendekati batas anggaran bulanan.",
-        "Rekonsiliasi Backup Excel" to "Impor ulang file .xlsx langsung dari HP ke Riwayat Transaksi."
+        "Sinkronisasi Kurs Otomatis [RILIS]" to "Tersedia di tab 'Investasi & Alat' via FxRateFetcher (open.er-api.com).",
+        "Portofolio Investasi [RILIS]" to "Tersedia di tab 'Investasi & Alat' dan otomatis masuk ke Net Worth Summary.",
+        "Integrasi Notifikasi E-Wallet/Bank [RILIS]" to "Deteksi notifikasi lokal (opsional) di tab 'Investasi & Alat'.",
+        "Strategi Pelunasan Hutang & Deteksi Duplikat [RILIS]" to "Snowball/Avalanche & pembersih duplikat tersedia di tab 'Investasi & Alat'.",
+        "Scan Struk OCR Lokal" to "Rencana berikutnya: foto struk belanja otomatis mengisi nominal & merchant."
     )
     Card(
         modifier = Modifier.fillMaxWidth(),
