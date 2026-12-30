@@ -112,6 +112,31 @@ class SupabaseClient(private val store: SecureStore) {
         }
     }
 
+    suspend fun deleteModuleRecords(moduleKey: String): Result<Unit> = withContext(Dispatchers.IO) {
+        if (!store.isSignedIn() || store.userId.isBlank()) {
+            return@withContext Result.failure(RuntimeException("Belum login ke akun Supabase."))
+        }
+        val mod = moduleKey.trim().lowercase()
+        if (mod !in listOf("planer", "keuangan", "catatan")) {
+            return@withContext Result.failure(RuntimeException("Modul tidak dikenal: $moduleKey"))
+        }
+        try {
+            val (code, text) = request(
+                "DELETE",
+                "/rest/v1/sync_records?user_id=eq.${store.userId}&module_key=eq.$mod",
+                body = null,
+                auth = true
+            )
+            if (code in 200..299) {
+                Result.success(Unit)
+            } else {
+                Result.failure(RuntimeException("Gagal hapus cloud (HTTP $code): $text"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     suspend fun runFullSync(
         repo: LocalRepository,
         passphrase: String,

@@ -126,6 +126,14 @@ class LocalRepository(context: Context) {
     }
 
     @Synchronized
+    fun clearModule(mod: String) {
+        val target = mod.trim().lowercase()
+        val toRemove = records.entries.filter { it.value.moduleKey == target }.map { it.key }
+        toRemove.forEach { records.remove(it) }
+        save()
+    }
+
+    @Synchronized
     fun exportJsonString(): String {
         val arr = JSONArray()
         records.values.forEach { r ->

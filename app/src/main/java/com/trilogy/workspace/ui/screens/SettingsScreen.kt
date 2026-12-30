@@ -42,6 +42,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -581,6 +582,150 @@ private fun BackupSystemTab(
                 ) { Text("Restore Snapshot", fontSize = 11.sp) }
             }
         }
+    }
+
+    var showResetDialog by remember { mutableStateOf(false) }
+    var resetBusy by remember { mutableStateOf(false) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
+        border = BorderStroke(1.dp, TrilogyColors.Danger.copy(alpha = 0.45f)),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Zona Berbahaya — Reset Data Subaplikasi", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = TrilogyColors.Danger)
+            Text(
+                "Hapus permanen data 1 subaplikasi saja. Wajib konfirmasi ketik 'RESET' + password akun Supabase sebelum penghapusan dijalankan.",
+                fontSize = 11.sp,
+                color = TrilogyColors.TextMuted
+            )
+            OutlinedButton(
+                onClick = { showResetDialog = true },
+                modifier = Modifier.fillMaxWidth(),
+                border = BorderStroke(1.dp, TrilogyColors.Danger.copy(alpha = 0.6f))
+            ) {
+                Text("Reset Data Subaplikasi…", fontSize = 12.sp, color = TrilogyColors.Danger, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+
+    if (showResetDialog) {
+        val signedIn = store.isSignedIn()
+        var selectedMod by remember { mutableStateOf("keuangan") }
+        var alsoCloud by remember { mutableStateOf(signedIn) }
+        var confirmTxt by remember { mutableStateOf("") }
+        var pwTxt by remember { mutableStateOf("") }
+        var errMsg by remember { mutableStateOf("") }
+        val modOptions = listOf(
+            "planer" to "Planer",
+            "keuangan" to "Keuangan",
+            "catatan" to "Catatan"
+        )
+        AlertDialog(
+            onDismissRequest = { if (!resetBusy) showResetDialog = false },
+            containerColor = TrilogyColors.BgSurface,
+            title = { Text("Reset Data — Konfirmasi Ganda", color = TrilogyColors.Danger, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Pilih subaplikasi yang akan direset:", fontSize = 11.sp, color = TrilogyColors.TextMuted)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        modOptions.forEach { (k, lbl) ->
+                            FilterChip(
+                                selected = selectedMod == k,
+                                onClick = { selectedMod = k },
+                                label = { Text(lbl, fontSize = 11.sp) }
+                            )
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = alsoCloud,
+                            onCheckedChange = { alsoCloud = it },
+                            enabled = signedIn
+                        )
+                        Text(
+                            if (signedIn) "Hapus juga data modul ini di Supabase" else "Cloud tidak aktif (belum login)",
+                            fontSize = 11.sp,
+                            color = TrilogyColors.TextPrimary
+                        )
+                    }
+                    OutlinedTextField(
+                        value = confirmTxt,
+                        onValueChange = { confirmTxt = it; errMsg = "" },
+                        label = { Text("Ketik persis: RESET") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (signedIn) {
+                        OutlinedTextField(
+                            value = pwTxt,
+                            onValueChange = { pwTxt = it; errMsg = "" },
+                            label = { Text("Password Akun Supabase") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    if (errMsg.isNotBlank()) {
+                        Text(errMsg, fontSize = 11.sp, color = TrilogyColors.Danger)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !resetBusy,
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Danger),
+                    onClick = {
+                        if (confirmTxt.trim() != "RESET") {
+                            errMsg = "Wajib ketik persis kata 'RESET'."
+                            return@Button
+                        }
+                        if (signedIn && pwTxt.isEmpty()) {
+                            errMsg = "Password akun Supabase wajib diisi."
+                            return@Button
+                        }
+                        resetBusy = true
+                        errMsg = ""
+                        scope.launch {
+                            try {
+                                val client = SupabaseClient(store)
+                                if (signedIn) {
+                                    val authRes = client.signIn(store.userEmail, pwTxt)
+                                    if (authRes.isFailure) {
+                                        errMsg = "Password Supabase salah atau gagal verifikasi."
+                                        resetBusy = false
+                                        return@launch
+                                    }
+                                    if (alsoCloud) {
+                                        val delRes = client.deleteModuleRecords(selectedMod)
+                                        if (delRes.isFailure) {
+                                            errMsg = delRes.exceptionOrNull()?.message ?: "Gagal menghapus data cloud."
+                                            resetBusy = false
+                                            return@launch
+                                        }
+                                    }
+                                }
+                                repo.clearModule(selectedMod)
+                                store.lastSyncIso = ""
+                                val scopeLbl = if (signedIn && alsoCloud) "lokal + Supabase" else "lokal"
+                                Toast.makeText(ctx, "Data $selectedMod ($scopeLbl) berhasil direset.", Toast.LENGTH_LONG).show()
+                                onDataChanged()
+                                resetBusy = false
+                                showResetDialog = false
+                            } catch (e: Exception) {
+                                errMsg = e.message ?: "Gagal reset data."
+                                resetBusy = false
+                            }
+                        }
+                    }
+                ) { Text(if (resetBusy) "Memproses…" else "Reset Permanen") }
+            },
+            dismissButton = {
+                TextButton(enabled = !resetBusy, onClick = { showResetDialog = false }) { Text("Batal") }
+            }
+        )
     }
 }
 
