@@ -54,6 +54,60 @@ object CatatanExportHelper {
         return saveToDownloads(context, "Trilogy_${safeName(title)}_${LocalDate.now()}.html", "text/html", html.toByteArray(Charsets.UTF_8))
     }
 
+    /**
+     * Ekspor Markdown (.md) bersih termasuk heading, token checklist (☐ / ☑),
+     * tabel Markdown (dengan evaluasi formula read-only), callout, dan blok kode.
+     */
+    fun exportMarkdown(
+        context: Context,
+        title: String,
+        body: String,
+        blocks: List<LocalRecord> = emptyList()
+    ): Result<String> {
+        val sb = StringBuilder()
+        sb.append("# ").append(title.ifBlank { "Catatan" }).append("\n\n")
+        sb.append(body.trimEnd()).append("\n")
+        blocks.forEach { b ->
+            val kind = b.data.optString("block_type", b.data.optString("type", "block"))
+            val raw = b.data.optString("content", b.data.optString("data_json", ""))
+            sb.append("\n")
+            when (kind) {
+                "table" -> {
+                    val parsed = try { JSONObject(raw) } catch (_: Exception) { null }
+                    val cellsArr = parsed?.optJSONArray("cells")
+                    if (cellsArr != null && cellsArr.length() > 0) {
+                        val grid = mutableListOf<List<String>>()
+                        for (r in 0 until cellsArr.length()) {
+                            val rArr = cellsArr.optJSONArray(r) ?: continue
+                            val cols = mutableListOf<String>()
+                            for (c in 0 until rArr.length()) cols.add(rArr.optString(c, ""))
+                            grid.add(cols)
+                        }
+                        grid.forEachIndexed { rIdx, row ->
+                            val line = row.joinToString(" | ") { cell ->
+                                if (cell.trim().startsWith("=")) CatatanFormulaEngine.evaluateCellDisplay(cell, grid) else cell
+                            }
+                            sb.append("| ").append(line).append(" |\n")
+                            if (rIdx == 0) {
+                                sb.append("| ").append(row.joinToString(" | ") { "---" }).append(" |\n")
+                            }
+                        }
+                    }
+                }
+                "callout" -> sb.append("> ").append(raw.replace("\n", "\n> ")).append("\n")
+                "code" -> sb.append("```\n").append(raw).append("\n```\n")
+                "ink", "pdf_ink" -> sb.append("_[Sketsa Ink tersimpan di Trilogy Workspace]_\n")
+                else -> sb.append(raw).append("\n")
+            }
+        }
+        return saveToDownloads(
+            context,
+            "Trilogy_${safeName(title)}_${LocalDate.now()}.md",
+            "text/markdown",
+            sb.toString().toByteArray(Charsets.UTF_8)
+        )
+    }
+
     fun exportPdf(context: Context, title: String, body: String): Result<String> =
         exportVisualPdf(context, title, body, emptyList())
 

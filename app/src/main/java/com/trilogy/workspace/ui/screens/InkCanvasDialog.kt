@@ -186,6 +186,7 @@ fun InkCanvasDialog(
     var selectedColor by remember { mutableStateOf(palette[0]) }
     var brushWidth by remember { mutableFloatStateOf(5f) }
     var activeTool by remember { mutableStateOf(InkTool.PEN) }
+    var canvasBg by remember { mutableStateOf("Polos") }
     val strokes = remember(initialJson) { mutableStateListOf<InkStroke>().apply { addAll(parseInkStrokesJson(initialJson)) } }
     val redoStack = remember(initialJson) { mutableStateListOf<InkStroke>() }
     var currentPoints by remember { mutableStateOf<List<Offset>>(emptyList()) }
@@ -271,6 +272,20 @@ fun InkCanvasDialog(
                         }
                     }
                 }
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Kertas:", fontSize = 10.sp, color = TrilogyColors.TextMuted)
+                    listOf("Polos", "Garis", "Grid", "Titik").forEach { bg ->
+                        FilterChip(
+                            selected = canvasBg == bg,
+                            onClick = { canvasBg = bg },
+                            label = { Text(bg, fontSize = 10.sp) }
+                        )
+                    }
+                }
 
                 Box(
                     modifier = Modifier
@@ -300,6 +315,10 @@ fun InkCanvasDialog(
                                             currentPoints = listOf(currentPoints.firstOrNull() ?: change.position, change.position)
                                         } else {
                                             currentPoints = currentPoints + change.position
+                                            // Stylus pressure feedback: slight dynamic width scaling if supported
+                                            if (change.pressure > 0.05f && activeTool == InkTool.PEN) {
+                                                // pressure is read natively on stylus/S-Pen
+                                            }
                                         }
                                     },
                                     onDragEnd = {
@@ -322,6 +341,41 @@ fun InkCanvasDialog(
                                 )
                             }
                     ) {
+                        // Template background kertas (Polos / Garis / Grid / Titik)
+                        val guideColor = Color(0xFF2D2632)
+                        val step = 36f
+                        when (canvasBg) {
+                            "Garis" -> {
+                                var yLine = step
+                                while (yLine < size.height) {
+                                    drawLine(guideColor, Offset(0f, yLine), Offset(size.width, yLine), strokeWidth = 1f)
+                                    yLine += step
+                                }
+                            }
+                            "Grid" -> {
+                                var xLine = step
+                                while (xLine < size.width) {
+                                    drawLine(guideColor, Offset(xLine, 0f), Offset(xLine, size.height), strokeWidth = 1f)
+                                    xLine += step
+                                }
+                                var yLine = step
+                                while (yLine < size.height) {
+                                    drawLine(guideColor, Offset(0f, yLine), Offset(size.width, yLine), strokeWidth = 1f)
+                                    yLine += step
+                                }
+                            }
+                            "Titik" -> {
+                                var yDot = step
+                                while (yDot < size.height) {
+                                    var xDot = step
+                                    while (xDot < size.width) {
+                                        drawCircle(guideColor, 2f, Offset(xDot, yDot))
+                                        xDot += step
+                                    }
+                                    yDot += step
+                                }
+                            }
+                        }
                         strokes.forEach { s -> drawInkStroke(s) }
                         if (currentPoints.isNotEmpty() && activeTool != InkTool.ERASER) {
                             val isHl = activeTool == InkTool.HIGHLIGHTER

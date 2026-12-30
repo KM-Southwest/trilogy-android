@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,6 +43,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -119,10 +122,22 @@ fun ReaderModeDialog(
                     }
                 }
 
-                // Body Scroll
+                // Body Scroll (with swipe left/right to flip pages)
+                var swipeAccum = 0f
                 Column(
                     modifier = Modifier
                         .weight(1f)
+                        .pointerInput(pages.size, idx) {
+                            detectHorizontalDragGestures(
+                                onDragStart = { swipeAccum = 0f },
+                                onHorizontalDrag = { _, dragAmount -> swipeAccum += dragAmount },
+                                onDragEnd = {
+                                    if (swipeAccum < -120f && idx < pages.lastIndex) idx++
+                                    else if (swipeAccum > 120f && idx > 0) idx--
+                                    swipeAccum = 0f
+                                }
+                            )
+                        }
                         .verticalScroll(rememberScrollState())
                         .padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -188,6 +203,31 @@ fun ReaderModeDialog(
                                         .padding(12.dp)
                                 ) {
                                     Text(raw, fontSize = (fontSp - 1).sp, color = TrilogyColors.Secondary)
+                                }
+                            }
+                            "callout" -> {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(TrilogyColors.Accent.copy(alpha = 0.22f))
+                                        .border(1.dp, TrilogyColors.CatatanYellow.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                                        .padding(12.dp)
+                                ) {
+                                    Text(raw, fontSize = fontSp.sp, color = TrilogyColors.TextPrimary)
+                                }
+                            }
+                            "code" -> {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color(0xFF0E0B10))
+                                        .border(1.dp, TrilogyColors.BgCard, RoundedCornerShape(10.dp))
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(12.dp)
+                                ) {
+                                    Text(raw, fontSize = (fontSp - 2).sp, fontFamily = FontFamily.Monospace, color = TrilogyColors.Ok)
                                 }
                             }
                         }

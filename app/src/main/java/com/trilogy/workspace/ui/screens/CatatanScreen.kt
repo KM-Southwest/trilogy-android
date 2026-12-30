@@ -1,6 +1,11 @@
 package com.trilogy.workspace.ui.screens
 
+import android.app.Activity
+import android.content.Intent
+import android.speech.RecognizerIntent
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -17,8 +22,10 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -36,17 +43,21 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AutoStories
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.CheckBox
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GridOn
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.RestoreFromTrash
@@ -334,6 +345,9 @@ fun CatatanScreen(
                             (!isTruthy(it.data.opt("notebook_is_locked")) || unlockedNotebookIds.contains(it.data.optString("notebook_uid", "")))
                     },
                     onSave = { newTitle, newBody ->
+                        val prevTitle = currentPage.data.optString("title", "")
+                        val prevBody = stripHtml(currentPage.data.optString("content_text", currentPage.data.optString("content", "")))
+                        CatatanHistoryHelper.saveSnapshot(ctxSend, currentPage.syncId, prevTitle, prevBody)
                         val next = JSONObject(currentPage.data.toString())
                         next.put("title", newTitle)
                         next.put("content_text", newBody)
@@ -341,7 +355,7 @@ fun CatatanScreen(
                             next.put("content", newBody)
                         }
                         repo.upsertLocalEdit("catatan", "pages", currentPage.syncId, next)
-                        onDataChanged("Halaman '$newTitle' disimpan (siap sync).")
+                        onDataChanged("Halaman '$newTitle' disimpan (snapshot riwayat dibuat).")
                     },
                     onTogglePin = {
                         val next = JSONObject(currentPage.data.toString())
@@ -425,19 +439,36 @@ fun CatatanScreen(
                         if (!next.has("content") || !next.optString("content", "").contains("<")) next.put("content", newBody)
                         repo.upsertLocalEdit("catatan", "pages", otherRec.syncId, next)
                         onDataChanged("Halaman pendamping disimpan!")
+                    },
+                    onSendTableToKeuangan = { txTitle, amount ->
+                        val txSid = "tx-${UUID.randomUUID().toString().take(12)}"
+                        val txData = JSONObject()
+                            .put("sync_id", txSid)
+                            .put("description", txTitle)
+                            .put("amount", amount)
+                            .put("type", "expense")
+                            .put("category", "Catatan")
+                            .put("tx_date", LocalDate.now().toString())
+                        repo.upsertLocalEdit("keuangan", "transactions", txSid, txData)
+                        onDataChanged("Pengeluaran Rp ${amount.toLong()} dikirim ke Keuangan!")
                     }
                 )
             }
 
             searchQuery.isNotBlank() -> {
                 val q = searchQuery.trim().lowercase()
+                val matchedBlockPageUids = blocks.filter { b ->
+                    val raw = b.data.optString("content", b.data.optString("data_json", ""))
+                    raw.lowercase().contains(q)
+                }.map { it.data.optString("page_uid", "") }.toSet()
                 val matchedPages = pages.filter {
                     val d = it.data
                     val locked = isTruthy(d.opt("notebook_is_locked")) &&
                         !unlockedNotebookIds.contains(d.optString("notebook_uid", ""))
                     !locked && (
                         d.optString("title", "").lowercase().contains(q) ||
-                            stripHtml(d.optString("content_text", d.optString("content", ""))).lowercase().contains(q)
+                            stripHtml(d.optString("content_text", d.optString("content", ""))).lowercase().contains(q) ||
+                            it.syncId in matchedBlockPageUids
                         )
                 }
                 if (matchedPages.isEmpty()) {
@@ -1043,6 +1074,7 @@ private fun PageEditorView(
     onDeleteBlock: (String) -> Unit,
     onDeletePage: () -> Unit,
     onSaveOtherPage: (LocalRecord, String) -> Unit,
+    onSendTableToKeuangan: (String, Double) -> Unit,
 ) {
     var title by remember(page.syncId) { mutableStateOf(page.data.optString("title", "")) }
     var body by remember(page.syncId) {
@@ -1063,6 +1095,9 @@ private fun PageEditorView(
     var showTable by remember { mutableStateOf(false) }
     var editingTableBlock by remember { mutableStateOf<LocalRecord?>(null) }
     var editingInkBlock by remember { mutableStateOf<LocalRecord?>(null) }
+    var chartTableJson by remember { mutableStateOf<String?>(null) }
+    var showHistory by remember { mutableStateOf(false) }
+    var newBlockDialogType by remember { mutableStateOf<String?>(null) } // "callout" or "code"
     var collapsedBlockIds by remember { mutableStateOf(setOf<String>()) }
     var readMode by remember { mutableStateOf(false) }
     var wysiwyg by remember { mutableStateOf(true) }
@@ -1074,6 +1109,20 @@ private fun PageEditorView(
     val isPinned = isTruthy(page.data.opt("is_pinned"))
     val showSlashMenu = !readMode && (body == "/" || body.endsWith("\n/"))
     val ctx = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val voiceLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { res ->
+        if (res.resultCode == Activity.RESULT_OK) {
+            val matches = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+            val spoken = matches?.firstOrNull()?.trim().orEmpty()
+            if (spoken.isNotEmpty()) {
+                val sep = if (body.isBlank() || body.endsWith("\n")) "" else " "
+                updateBody(body + sep + spoken)
+                Toast.makeText(ctx, "Suara ditambahkan.", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -1130,6 +1179,27 @@ private fun PageEditorView(
                     Spacer(Modifier.width(4.dp))
                     Text("☐→Task", fontSize = 11.sp)
                 }
+                OutlinedButton(onClick = {
+                    try {
+                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "id-ID")
+                            putExtra(RecognizerIntent.EXTRA_PROMPT, "Bicara untuk menambahkan catatan…")
+                        }
+                        voiceLauncher.launch(intent)
+                    } catch (_: Exception) {
+                        Toast.makeText(ctx, "Layanan dikte suara tidak tersedia di perangkat ini.", Toast.LENGTH_SHORT).show()
+                    }
+                }) {
+                    Icon(Icons.Filled.Mic, contentDescription = null, tint = TrilogyColors.CatatanYellow, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Dikte", fontSize = 11.sp)
+                }
+                OutlinedButton(onClick = { showHistory = true }) {
+                    Icon(Icons.Filled.History, contentDescription = null, tint = TrilogyColors.Secondary, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Riwayat", fontSize = 11.sp)
+                }
             }
             OutlinedTextField(
                 value = title,
@@ -1177,6 +1247,11 @@ private fun PageEditorView(
                         .onSuccess { Toast.makeText(ctx, "HTML tersimpan: $it", Toast.LENGTH_LONG).show() }
                         .onFailure { Toast.makeText(ctx, "Gagal HTML: ${it.message}", Toast.LENGTH_SHORT).show() }
                 }) { Text("HTML", fontSize = 10.sp) }
+                OutlinedButton(onClick = {
+                    CatatanExportHelper.exportMarkdown(ctx, title, body, blocks)
+                        .onSuccess { Toast.makeText(ctx, "Markdown tersimpan: $it", Toast.LENGTH_LONG).show() }
+                        .onFailure { Toast.makeText(ctx, "Gagal MD: ${it.message}", Toast.LENGTH_SHORT).show() }
+                }) { Text(".MD", fontSize = 10.sp) }
             }
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -1214,6 +1289,8 @@ private fun PageEditorView(
                         "/tabel" to { updateBody(body.removeSuffix("/")); showTable = true },
                         "/ink" to { updateBody(body.removeSuffix("/")); showInk = true },
                         "/pdf" to { updateBody(body.removeSuffix("/")); showPdf = true },
+                        "/callout" to { updateBody(body.removeSuffix("/")); newBlockDialogType = "callout" },
+                        "/code" to { updateBody(body.removeSuffix("/")); newBlockDialogType = "code" },
                         "/checklist" to { updateBody(body.removeSuffix("/") + "☐ ") },
                         "/heading" to { updateBody(body.removeSuffix("/") + "# ") },
                         "/garis" to { updateBody(body.removeSuffix("/") + "──────────\n") },
@@ -1378,6 +1455,12 @@ private fun PageEditorView(
                                 onClick = { onMoveBlock(b, 1) },
                                 modifier = Modifier.size(24.dp)
                             ) { Icon(Icons.Filled.ArrowDownward, contentDescription = "Turun", tint = if (idx < blocks.lastIndex) TrilogyColors.Secondary else TrilogyColors.TextMuted, modifier = Modifier.size(13.dp)) }
+                            if (kind == "table") {
+                                IconButton(
+                                    onClick = { chartTableJson = rawContent },
+                                    modifier = Modifier.size(24.dp)
+                                ) { Icon(Icons.Filled.BarChart, contentDescription = "Grafik", tint = TrilogyColors.Ok, modifier = Modifier.size(13.dp)) }
+                            }
                             if (kind == "table" || kind == "ink" || kind == "pdf_ink") {
                                 IconButton(
                                     onClick = {
@@ -1385,6 +1468,15 @@ private fun PageEditorView(
                                     },
                                     modifier = Modifier.size(24.dp)
                                 ) { Icon(Icons.Filled.Edit, contentDescription = "Edit blok", tint = TrilogyColors.CatatanYellow, modifier = Modifier.size(13.dp)) }
+                            }
+                            if (kind == "code") {
+                                IconButton(
+                                    onClick = {
+                                        clipboard.setText(AnnotatedString(rawContent))
+                                        Toast.makeText(ctx, "Kode disalin.", Toast.LENGTH_SHORT).show()
+                                    },
+                                    modifier = Modifier.size(24.dp)
+                                ) { Icon(Icons.Filled.ContentCopy, contentDescription = "Salin kode", tint = TrilogyColors.Secondary, modifier = Modifier.size(13.dp)) }
                             }
                             IconButton(
                                 onClick = {
@@ -1399,8 +1491,50 @@ private fun PageEditorView(
                     }
                     if (!isCollapsed) {
                         when (kind) {
-                            "table" -> TableGridPreview(rawContent)
+                            "table" -> {
+                                TableGridPreview(rawContent)
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    TextButton(onClick = { chartTableJson = rawContent }) {
+                                        Text("Lihat Grafik", fontSize = 10.sp, color = TrilogyColors.Ok)
+                                    }
+                                    TextButton(onClick = {
+                                        val amt = extractFirstPositiveTotalFromTable(rawContent)
+                                        if (amt != null && amt > 0.0) {
+                                            onSendTableToKeuangan("Dari tabel: ${title.ifBlank { "Catatan" }}", amt)
+                                        } else {
+                                            Toast.makeText(ctx, "Tidak ditemukan nominal positif di tabel.", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }) {
+                                        Text("→ Keuangan", fontSize = 10.sp, color = TrilogyColors.KeuanganOrange)
+                                    }
+                                }
+                            }
                             "ink", "pdf_ink" -> InkBlockPreview(rawContent)
+                            "callout" -> {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(TrilogyColors.Accent.copy(alpha = 0.22f))
+                                        .border(1.dp, TrilogyColors.CatatanYellow.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                                        .padding(10.dp)
+                                ) {
+                                    Text(rawContent, fontSize = 12.sp, color = TrilogyColors.TextPrimary)
+                                }
+                            }
+                            "code" -> {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color(0xFF0E0B10))
+                                        .border(0.5.dp, TrilogyColors.BgSurface, RoundedCornerShape(8.dp))
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(10.dp)
+                                ) {
+                                    Text(rawContent, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = TrilogyColors.Ok)
+                                }
+                            }
                             else -> {
                                 val text = stripHtml(rawContent)
                                 Text(text.take(400).ifEmpty { "(Data blok tersimpan)" }, fontSize = 12.sp, color = TrilogyColors.TextPrimary)
@@ -1450,6 +1584,114 @@ private fun PageEditorView(
             }
         )
     }
+
+    chartTableJson?.let { tJson ->
+        TableChartDialog(
+            tableJson = tJson,
+            onDismiss = { chartTableJson = null }
+        )
+    }
+
+    newBlockDialogType?.let { bType ->
+        var textVal by remember(bType) { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { newBlockDialogType = null },
+            containerColor = TrilogyColors.BgSurface,
+            title = {
+                Text(
+                    if (bType == "callout") "Blok Callout / Catatan Sorotan" else "Blok Kode",
+                    color = TrilogyColors.TextPrimary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp
+                )
+            },
+            text = {
+                OutlinedTextField(
+                    value = textVal,
+                    onValueChange = { textVal = it },
+                    label = { Text(if (bType == "callout") "Isi Callout" else "Potongan Kode") },
+                    modifier = Modifier.fillMaxWidth().height(160.dp),
+                    textStyle = if (bType == "code") TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp) else TextStyle(fontSize = 12.sp)
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = textVal.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                    onClick = {
+                        onAddBlock(bType, textVal.trimEnd())
+                        newBlockDialogType = null
+                    }
+                ) { Text("Tambah") }
+            },
+            dismissButton = { TextButton(onClick = { newBlockDialogType = null }) { Text("Batal") } }
+        )
+    }
+
+    if (showHistory) {
+        val snapshots = remember(page.syncId, showHistory) { CatatanHistoryHelper.listSnapshots(ctx, page.syncId) }
+        AlertDialog(
+            onDismissRequest = { showHistory = false },
+            containerColor = TrilogyColors.BgSurface,
+            title = { Text("Riwayat Versi (${snapshots.size})", color = TrilogyColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (snapshots.isEmpty()) {
+                        Text("Belum ada snapshot. Riwayat dibuat otomatis setiap kali menekan Simpan.", fontSize = 12.sp, color = TrilogyColors.TextMuted)
+                    } else {
+                        snapshots.forEach { snap ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(TrilogyColors.BgCard)
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(snap.timestamp.take(19).replace("T", " "), fontSize = 10.sp, color = TrilogyColors.CatatanYellow, fontWeight = FontWeight.Bold)
+                                Text(snap.title.ifBlank { "(Tanpa judul)" }, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = TrilogyColors.TextPrimary)
+                                Text(snap.body.take(120).ifEmpty { "(Kosong)" }, fontSize = 10.sp, color = TrilogyColors.TextMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                TextButton(onClick = {
+                                    title = snap.title
+                                    updateBody(snap.body)
+                                    showHistory = false
+                                    Toast.makeText(ctx, "Versi dipulihkan ke editor (tekan Simpan untuk menerapkan).", Toast.LENGTH_LONG).show()
+                                }) { Text("Pulihkan ke Editor", fontSize = 11.sp, color = TrilogyColors.Ok) }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showHistory = false }) { Text("Tutup") } }
+        )
+    }
+}
+
+private fun extractFirstPositiveTotalFromTable(tableJson: String): Double? {
+    val parsed = try { JSONObject(tableJson) } catch (_: Exception) { return null }
+    val cells = parsed.optJSONArray("cells") ?: return null
+    val grid = mutableListOf<List<String>>()
+    for (r in 0 until cells.length()) {
+        val row = cells.optJSONArray(r) ?: continue
+        val cols = mutableListOf<String>()
+        for (c in 0 until row.length()) cols.add(row.optString(c, ""))
+        grid.add(cols)
+    }
+    var sum = 0.0
+    var found = false
+    for (r in 1 until grid.size) {
+        for (c in 1 until grid[r].size) {
+            val raw = grid[r][c]
+            val disp = if (raw.trim().startsWith("=")) CatatanFormulaEngine.evaluateCellDisplay(raw, grid) else raw
+            val cleaned = disp.replace("Rp", "", ignoreCase = true).replace(".", "").replace(",", ".").trim()
+            val v = cleaned.toDoubleOrNull()
+            if (v != null && v > 0.0) {
+                sum += v
+                found = true
+            }
+        }
+    }
+    return if (found) sum else null
 }
 
 @Composable
