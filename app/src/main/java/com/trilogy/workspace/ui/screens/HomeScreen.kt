@@ -31,7 +31,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.trilogy.workspace.data.LocalRepository
 import com.trilogy.workspace.ui.components.TrioOrbit3D
+import androidx.compose.ui.tooling.preview.Preview
 import com.trilogy.workspace.ui.theme.TrilogyColors
+import com.trilogy.workspace.ui.theme.TrilogyTheme
 import java.text.NumberFormat
 import java.time.LocalDate
 import java.time.LocalTime
@@ -412,7 +414,7 @@ private fun HomeStatCard(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.25f)),
         shape = RoundedCornerShape(14.dp)
     ) {
         Column {
@@ -429,5 +431,19 @@ private fun HomeStatCard(
                 Text(sub, fontSize = 11.sp, color = TrilogyColors.TextMuted)
             }
         }
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFF0C0A0D)
+@Composable
+private fun HomeStatCardPreview() {
+    TrilogyTheme {
+        HomeStatCard(
+            title = "Rencana Aktif",
+            value = "11",
+            sub = "3 jatuh tempo hari ini",
+            accent = TrilogyColors.PlanerRed,
+            onClick = {}
+        )
     }
 }

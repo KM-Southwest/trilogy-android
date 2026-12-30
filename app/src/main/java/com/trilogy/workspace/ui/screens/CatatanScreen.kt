@@ -83,7 +83,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.trilogy.workspace.data.LocalRecord
 import com.trilogy.workspace.data.LocalRepository
+import androidx.compose.ui.tooling.preview.Preview
 import com.trilogy.workspace.ui.theme.TrilogyColors
+import com.trilogy.workspace.ui.theme.TrilogyTheme
 import org.json.JSONObject
 import java.security.MessageDigest
 import java.time.Instant
@@ -1330,5 +1332,13 @@ private fun CatatanEmptyCard(text: String) {
         shape = RoundedCornerShape(12.dp)
     ) {
         Text(text, modifier = Modifier.padding(14.dp), fontSize = 12.sp, color = TrilogyColors.TextMuted)
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFF0C0A0D)
+@Composable
+private fun CatatanEmptyCardPreview() {
+    TrilogyTheme {
+        CatatanEmptyCard("Pilih atau buat halaman catatan baru.")
     }
 }

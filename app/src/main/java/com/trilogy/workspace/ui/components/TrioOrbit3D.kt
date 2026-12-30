@@ -25,8 +25,10 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.trilogy.workspace.ui.theme.TrilogyColors
+import com.trilogy.workspace.ui.theme.TrilogyTheme
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -111,6 +113,13 @@ fun TrioOrbit3D(
             )
         )
 
+        // Orbital ground shadow ellipse for stronger 3D depth
+        drawOval(
+            color = Color.Black.copy(alpha = 0.38f),
+            topLeft = Offset(cx - rx * 0.72f, cy + ry + 12f - (ry * 0.18f)),
+            size = Size(rx * 1.44f, (ry * 0.36f).coerceAtLeast(8f))
+        )
+
         // Outer & dashed inner orbital rings
         drawOval(
             color = TrilogyColors.Secondary.copy(alpha = 0.32f),
@@ -125,23 +134,23 @@ fun TrioOrbit3D(
             style = Stroke(width = 1.8f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 10f)))
         )
 
-        // Central 3D diamond core
+        // Central 3D crystal diamond core
         val diamond = Path().apply {
-            moveTo(cx, cy - 22f)
-            lineTo(cx + 22f, cy)
-            lineTo(cx, cy + 22f)
-            lineTo(cx - 22f, cy)
+            moveTo(cx, cy - 24f)
+            lineTo(cx + 24f, cy)
+            lineTo(cx, cy + 24f)
+            lineTo(cx - 24f, cy)
             close()
         }
         drawPath(
             path = diamond,
             brush = Brush.verticalGradient(
-                listOf(TrilogyColors.Secondary, TrilogyColors.Accent, TrilogyColors.BgRoot),
-                startY = cy - 22f,
-                endY = cy + 22f
+                listOf(Color.White.copy(alpha = 0.85f), TrilogyColors.Secondary, TrilogyColors.Accent, TrilogyColors.BgRoot),
+                startY = cy - 24f,
+                endY = cy + 24f
             )
         )
-        drawPath(diamond, color = Color.White.copy(alpha = 0.45f), style = Stroke(width = 1.6f))
+        drawPath(diamond, color = Color.White.copy(alpha = 0.55f), style = Stroke(width = 1.6f))
 
         // Depth-sorted 3D spheres
         val projected = nodes.map { n ->
@@ -149,44 +158,62 @@ fun TrioOrbit3D(
             val x = cx + cos(a) * rx
             val y = cy + sin(a) * ry
             val depth = (sin(a) + 1f) / 2f
-            val r = 24f * (0.72f + 0.42f * depth)
+            val r = 24f * (0.70f + 0.46f * depth)
             Triple(depth, n, Offset(x, y) to r)
         }.sortedBy { it.first }
 
-        for ((_, node, posR) in projected) {
+        for ((depth, node, posR) in projected) {
             val (center, r) = posR
             drawLine(
-                color = node.color.copy(alpha = 0.35f),
+                color = node.color.copy(alpha = 0.20f + 0.35f * depth),
                 start = Offset(cx, cy),
                 end = center,
                 strokeWidth = 2f
             )
-            // Outer glow
+            // Outer glow scaled by depth
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(node.color.copy(alpha = 0.45f), Color.Transparent),
+                    colors = listOf(node.color.copy(alpha = 0.18f + 0.34f * depth), Color.Transparent),
                     center = center,
-                    radius = r * 1.9f
+                    radius = r * 2.0f
                 ),
-                radius = r * 1.9f,
+                radius = r * 2.0f,
                 center = center
             )
-            // 3D sphere shading
+            // 3D sphere shading with depth dimming (back softer, front crisper)
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(Color.White.copy(alpha = 0.92f), node.color, Color(0xFF140C10)),
-                    center = Offset(center.x - r * 0.3f, center.y - r * 0.3f),
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.65f + 0.32f * depth),
+                        node.color.copy(alpha = 0.72f + 0.28f * depth),
+                        Color(0xFF120A0E)
+                    ),
+                    center = Offset(center.x - r * 0.32f, center.y - r * 0.32f),
                     radius = r * 1.35f
                 ),
                 radius = r,
                 center = center
             )
+            // Glossy specular glass highlight dot
             drawCircle(
-                color = Color.White.copy(alpha = 0.45f),
+                color = Color.White.copy(alpha = 0.45f + 0.45f * depth),
+                radius = r * 0.18f,
+                center = Offset(center.x - r * 0.34f, center.y - r * 0.34f)
+            )
+            drawCircle(
+                color = Color.White.copy(alpha = 0.28f + 0.30f * depth),
                 radius = r,
                 center = center,
-                style = Stroke(width = 1.5f)
+                style = Stroke(width = 1.4f)
             )
         }
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFF0C0A0D)
+@Composable
+private fun TrioOrbit3DPreview() {
+    TrilogyTheme {
+        TrioOrbit3D(onSelectModule = {})
     }
 }

@@ -72,7 +72,9 @@ import android.widget.Toast
 import com.trilogy.workspace.alarm.AlarmHelper
 import com.trilogy.workspace.data.LocalRecord
 import com.trilogy.workspace.data.LocalRepository
+import androidx.compose.ui.tooling.preview.Preview
 import com.trilogy.workspace.ui.theme.TrilogyColors
+import com.trilogy.workspace.ui.theme.TrilogyTheme
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
@@ -1158,5 +1160,13 @@ private fun EmptyNote(text: String) {
         shape = RoundedCornerShape(12.dp)
     ) {
         Text(text, modifier = Modifier.padding(14.dp), fontSize = 12.sp, color = TrilogyColors.TextMuted)
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFF0C0A0D)
+@Composable
+private fun PlanerEmptyNotePreview() {
+    TrilogyTheme {
+        EmptyNote("Tidak ada rencana aktif untuk hari ini.")
     }
 }
