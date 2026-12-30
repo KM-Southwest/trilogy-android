@@ -47,12 +47,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -84,6 +86,8 @@ import java.util.UUID
 
 private val LocalPlanEditTrigger = compositionLocalOf<(LocalRecord) -> Unit> { {} }
 private val LocalPlanDeleteTrigger = compositionLocalOf<(LocalRecord) -> Unit> { {} }
+private val LocalPlanDoneTxTrigger = compositionLocalOf<(LocalRecord) -> Unit> { {} }
+private val LocalPlanLinkNoteTrigger = compositionLocalOf<(LocalRecord) -> Unit> { {} }
 
 private val ymdRegex = Regex("^(\\d{4}-\\d{2}-\\d{2})")
 
@@ -108,6 +112,27 @@ fun PlanerScreen(
     var activeTab by remember { mutableIntStateOf(0) }
     var showAddForm by remember { mutableStateOf(false) }
     var editingPlan by remember { mutableStateOf<LocalRecord?>(null) }
+    var doneTxPlan by remember { mutableStateOf<LocalRecord?>(null) }
+    var linkNotePlan by remember { mutableStateOf<LocalRecord?>(null) }
+    var showPomodoro by remember { mutableStateOf(false) }
+    var pomoWorkMode by remember { mutableStateOf(true) }
+    var pomoRunning by remember { mutableStateOf(false) }
+    var pomoSec by remember { mutableIntStateOf(25 * 60) }
+    val ctxTop = LocalContext.current
+
+    LaunchedEffect(pomoRunning, pomoSec) {
+        if (pomoRunning && pomoSec > 0) {
+            delay(1000L)
+            pomoSec -= 1
+        } else if (pomoRunning && pomoSec == 0) {
+            pomoRunning = false
+            Toast.makeText(
+                ctxTop,
+                if (pomoWorkMode) "Sesi Fokus 25 menit selesai! Waktunya istirahat." else "Istirahat selesai! Siap fokus lagi.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
     val tabs = listOf("Hari Ini", "Daftar", "Kanban", "Kalender", "Target")
 
     val plans = remember(revision) {
@@ -176,14 +201,69 @@ fun PlanerScreen(
                 Text("WALK THE TALK", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = TrilogyColors.TextPrimary)
                 Text("Rencana, Kalender, & Target Pribadi", fontSize = 11.sp, color = TrilogyColors.TextMuted)
             }
-            Button(
-                onClick = { showAddForm = !showAddForm },
-                colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.PlanerRed),
-                shape = RoundedCornerShape(10.dp)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(
+                    onClick = { showPomodoro = !showPomodoro },
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text(if (showPomodoro) "Tutup Fokus" else "Fokus 25m", fontSize = 11.sp, color = TrilogyColors.Secondary)
+                }
+                Button(
+                    onClick = { showAddForm = !showAddForm },
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.PlanerRed),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = "Tambah", modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (showAddForm) "Tutup" else "Rencana", fontSize = 12.sp)
+                }
+            }
+        }
+
+        if (showPomodoro) {
+            val mm = (pomoSec / 60).toString().padStart(2, '0')
+            val ss = (pomoSec % 60).toString().padStart(2, '0')
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
+                border = BorderStroke(1.dp, TrilogyColors.BorderSubtle),
+                shape = RoundedCornerShape(14.dp)
             ) {
-                Icon(Icons.Filled.Add, contentDescription = "Tambah", modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(if (showAddForm) "Tutup" else "Rencana", fontSize = 12.sp)
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(if (pomoWorkMode) "TIMER FOKUS (POMODORO)" else "ISTIRAHAT SINGKAT", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = TrilogyColors.Secondary)
+                            Text("$mm:$ss", fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = TrilogyColors.TextPrimary)
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilterChip(
+                                selected = pomoWorkMode,
+                                onClick = { pomoRunning = false; pomoWorkMode = true; pomoSec = 25 * 60 },
+                                label = { Text("25m", fontSize = 10.sp) }
+                            )
+                            FilterChip(
+                                selected = !pomoWorkMode,
+                                onClick = { pomoRunning = false; pomoWorkMode = false; pomoSec = 5 * 60 },
+                                label = { Text("5m", fontSize = 10.sp) }
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { pomoRunning = !pomoRunning },
+                            colors = ButtonDefaults.buttonColors(containerColor = if (pomoRunning) TrilogyColors.Warn else TrilogyColors.Accent)
+                        ) {
+                            Text(if (pomoRunning) "Jeda" else "Mulai", fontSize = 12.sp)
+                        }
+                        OutlinedButton(onClick = { pomoRunning = false; pomoSec = if (pomoWorkMode) 25 * 60 else 5 * 60 }) {
+                            Text("Reset", fontSize = 12.sp)
+                        }
+                    }
+                }
             }
         }
 
@@ -224,7 +304,9 @@ fun PlanerScreen(
             LocalPlanDeleteTrigger provides { rec ->
                 repo.softDelete("planer", "plans", rec.syncId)
                 onDataChanged("Rencana '${rec.data.optString("name", "")}' dihapus (siap sync).")
-            }
+            },
+            LocalPlanDoneTxTrigger provides { rec -> doneTxPlan = rec },
+            LocalPlanLinkNoteTrigger provides { rec -> linkNotePlan = rec }
         ) {
             when (activeTab) {
                 0 -> TodayTab(plans, ::toggleDone, ::updateProgress)
@@ -261,6 +343,106 @@ fun PlanerScreen(
                 editingPlan = null
                 onDataChanged("Rencana dihapus (siap sync).")
             }
+        )
+    }
+
+    doneTxPlan?.let { rec ->
+        var amountTxt by remember(rec.syncId) { mutableStateOf("") }
+        var noteTxt by remember(rec.syncId) { mutableStateOf(rec.data.optString("name", "Rencana")) }
+        AlertDialog(
+            onDismissRequest = { doneTxPlan = null },
+            containerColor = TrilogyColors.BgSurface,
+            title = { Text("Selesai & Catat Pengeluaran", color = TrilogyColors.TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Tandai rencana selesai sekaligus catat biaya ke Keuangan:", fontSize = 11.sp, color = TrilogyColors.TextMuted)
+                    OutlinedTextField(
+                        value = amountTxt,
+                        onValueChange = { amountTxt = it.filter { ch -> ch.isDigit() } },
+                        label = { Text("Nominal (Rp)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = noteTxt,
+                        onValueChange = { noteTxt = it },
+                        label = { Text("Catatan Transaksi") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val amt = amountTxt.toLongOrNull() ?: 0L
+                        val next = JSONObject(rec.data.toString())
+                        next.put("status", "Done").put("progress", 100)
+                        repo.upsertLocalEdit("planer", "plans", rec.syncId, next)
+                        if (amt > 0L) {
+                            val txSid = "tx-${UUID.randomUUID().toString().take(12)}"
+                            val txData = JSONObject()
+                                .put("type", "expense")
+                                .put("amount", amt)
+                                .put("amount_idr", amt)
+                                .put("notes", noteTxt.ifBlank { "Dari Planer" })
+                                .put("account_name", "Belum Ditentukan")
+                                .put("tx_datetime", "${todayYmd()} 12:00")
+                            repo.upsertLocalEdit("keuangan", "transactions", txSid, txData)
+                            onDataChanged("Rencana selesai & pengeluaran Rp $amt dicatat!")
+                        } else {
+                            onDataChanged("Rencana ditandai selesai.")
+                        }
+                        doneTxPlan = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent)
+                ) { Text("Simpan") }
+            },
+            dismissButton = { TextButton(onClick = { doneTxPlan = null }) { Text("Batal") } }
+        )
+    }
+
+    linkNotePlan?.let { rec ->
+        val openPages = remember(revision) {
+            repo.list("catatan", "pages").filter {
+                val lk = it.data.opt("notebook_is_locked")
+                !(lk == true || lk == 1 || (lk is String && (lk == "1" || lk.equals("true", true))))
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { linkNotePlan = null },
+            containerColor = TrilogyColors.BgSurface,
+            title = { Text("Sematkan Halaman Catatan", color = TrilogyColors.TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (openPages.isEmpty()) {
+                        Text("Belum ada halaman Catatan terbuka.", fontSize = 12.sp, color = TrilogyColors.TextMuted)
+                    } else {
+                        openPages.take(10).forEach { pg ->
+                            val pgTitle = pg.data.optString("title", "Halaman").ifBlank { "Halaman" }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(TrilogyColors.BgCard)
+                                    .clickable {
+                                        val next = JSONObject(rec.data.toString())
+                                        next.put("linked_page_id", pg.syncId)
+                                        next.put("linked_page_title", pgTitle)
+                                        repo.upsertLocalEdit("planer", "plans", rec.syncId, next)
+                                        linkNotePlan = null
+                                        onDataChanged("Catatan '$pgTitle' disematkan ke rencana.")
+                                    }
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("📄 $pgTitle", fontSize = 12.sp, color = TrilogyColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { linkNotePlan = null }) { Text("Tutup") } }
         )
     }
 }
@@ -739,6 +921,9 @@ private fun PlanItemCard(
     val context = LocalContext.current
     val onEditPlan = LocalPlanEditTrigger.current
     val onDeletePlan = LocalPlanDeleteTrigger.current
+    val onDoneTxPlan = LocalPlanDoneTxTrigger.current
+    val onLinkNotePlan = LocalPlanLinkNoteTrigger.current
+    val linkedNoteTitle = d.optString("linked_page_title", "").takeIf { it.isNotBlank() && it != "null" }
 
     Card(
         modifier = Modifier
@@ -850,6 +1035,20 @@ private fun PlanItemCard(
                         Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(15.dp), tint = TrilogyColors.Danger)
                         Spacer(Modifier.width(4.dp))
                         Text("Hapus", fontSize = 11.sp, color = TrilogyColors.Danger)
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!done) {
+                        OutlinedButton(onClick = { onDoneTxPlan(rec) }) {
+                            Text("Selesai + Rp", fontSize = 11.sp, color = TrilogyColors.KeuanganOrange)
+                        }
+                    }
+                    OutlinedButton(onClick = { onLinkNotePlan(rec) }) {
+                        Text(
+                            if (linkedNoteTitle != null) "Link: ${linkedNoteTitle.take(12)}" else "Sematkan Note",
+                            fontSize = 11.sp,
+                            color = TrilogyColors.CatatanYellow
+                        )
                     }
                 }
             }
