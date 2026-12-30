@@ -2,8 +2,11 @@ package com.trilogy.workspace
 
 import android.content.Context
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -95,7 +98,7 @@ import kotlinx.coroutines.launch
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val crashPrefs = getSharedPreferences("trilogy_crash_prefs", Context.MODE_PRIVATE)
@@ -701,6 +704,39 @@ fun TrilogyApp(
                         }
                     )
                     if (pinError.isNotEmpty()) Text(pinError, fontSize = 11.sp, color = TrilogyColors.Danger)
+                    val ctxBio = LocalContext.current
+                    val canBio = remember(ctxBio) {
+                        BiometricManager.from(ctxBio).canAuthenticate(
+                            BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.BIOMETRIC_WEAK
+                        ) == BiometricManager.BIOMETRIC_SUCCESS
+                    }
+                    if (canBio && ctxBio is FragmentActivity) {
+                        OutlinedButton(
+                            onClick = {
+                                val exec = ContextCompat.getMainExecutor(ctxBio)
+                                val prompt = BiometricPrompt(
+                                    ctxBio,
+                                    exec,
+                                    object : BiometricPrompt.AuthenticationCallback() {
+                                        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                                            masterUnlocked = true
+                                            pinError = ""
+                                        }
+                                        override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                                            pinError = errString.toString()
+                                        }
+                                    }
+                                )
+                                val info = BiometricPrompt.PromptInfo.Builder()
+                                    .setTitle("Buka Trilogy Workspace")
+                                    .setSubtitle("Gunakan sidik jari atau wajah")
+                                    .setNegativeButtonText("Pakai PIN")
+                                    .build()
+                                prompt.authenticate(info)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Sidik Jari / Face Unlock", fontSize = 12.sp, color = TrilogyColors.Secondary) }
+                    }
                 }
             },
             confirmButton = {

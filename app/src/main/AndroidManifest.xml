@@ -45,5 +45,17 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_trilogy_info" />
         </receiver>
+
+        <receiver
+            android:name=".widget.TrilogyFinanceWidget"
+            android:exported="true"
+            android:label="Trilogy Keuangan">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_finance_info" />
+        </receiver>
     </application>
 </manifest>
