@@ -887,9 +887,9 @@ private fun CalendarTab(
                                         .background(
                                             when {
                                                 isSelected -> TrilogyColors.Accent
-                                                doneCount >= 3 -> TrilogyColors.Success.copy(alpha = 0.45f)
-                                                doneCount == 2 -> TrilogyColors.Success.copy(alpha = 0.28f)
-                                                doneCount == 1 -> TrilogyColors.Success.copy(alpha = 0.16f)
+                                                doneCount >= 3 -> TrilogyColors.Ok.copy(alpha = 0.45f)
+                                                doneCount == 2 -> TrilogyColors.Ok.copy(alpha = 0.28f)
+                                                doneCount == 1 -> TrilogyColors.Ok.copy(alpha = 0.16f)
                                                 isToday -> TrilogyColors.BgCard
                                                 else -> Color.Transparent
                                             }
