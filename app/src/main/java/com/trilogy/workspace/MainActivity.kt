@@ -672,7 +672,8 @@ fun TrilogyApp(
             repo = repo,
             revision = dataRevision,
             onDismiss = { showGlobalSearch = false },
-            onSelectModule = { key -> requestModuleByKey(key) }
+            onSelectModule = { key -> requestModuleByKey(key) },
+            onDataChanged = { dataRevision++ }
         )
     }
 

@@ -27,12 +27,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.widget.Toast
 import com.trilogy.workspace.data.LocalRepository
 import com.trilogy.workspace.ui.theme.TrilogyColors
+import org.json.JSONObject
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.util.UUID
 
 private fun safeStr(obj: org.json.JSONObject, key: String, fallback: String = ""): String {
     if (obj.isNull(key)) return fallback
@@ -57,8 +65,94 @@ fun GlobalSearchDialog(
     revision: Int,
     onDismiss: () -> Unit,
     onSelectModule: (String) -> Unit,
+    onDataChanged: () -> Unit = {},
 ) {
+    val context = LocalContext.current
     var query by remember { mutableStateOf("") }
+
+    val qTrim = query.trim()
+    val qLow = qTrim.lowercase()
+    val quickCmd: Triple<String, String, Color>? = when {
+        qLow.startsWith("/tx ") -> Triple("tx", qTrim.drop(4).trim(), TrilogyColors.KeuanganOrange)
+        qLow.startsWith("k:") -> Triple("tx", qTrim.drop(2).trim(), TrilogyColors.KeuanganOrange)
+        qLow.startsWith("/plan ") -> Triple("plan", qTrim.drop(6).trim(), TrilogyColors.PlanerRed)
+        qLow.startsWith("t:") -> Triple("plan", qTrim.drop(2).trim(), TrilogyColors.PlanerRed)
+        qLow.startsWith("/note ") -> Triple("note", qTrim.drop(6).trim(), TrilogyColors.CatatanYellow)
+        qLow.startsWith("c:") -> Triple("note", qTrim.drop(2).trim(), TrilogyColors.CatatanYellow)
+        else -> null
+    }
+
+    fun executeQuickAdd(kind: String, raw: String) {
+        if (raw.isBlank()) return
+        val nowIso = Instant.now().toString()
+        when (kind) {
+            "tx" -> {
+                val isIncome = raw.startsWith("+")
+                val cleaned = raw.removePrefix("+").trim()
+                val parts = cleaned.split(Regex("\\s+"), limit = 2)
+                val amtToken = parts.firstOrNull().orEmpty().lowercase()
+                val amount = when {
+                    amtToken.endsWith("rb") -> (amtToken.dropLast(2).toDoubleOrNull() ?: 0.0) * 1000.0
+                    amtToken.endsWith("k") -> (amtToken.dropLast(1).toDoubleOrNull() ?: 0.0) * 1000.0
+                    amtToken.endsWith("jt") -> (amtToken.dropLast(2).toDoubleOrNull() ?: 0.0) * 1_000_000.0
+                    else -> amtToken.replace(".", "").replace(",", "").toDoubleOrNull() ?: 0.0
+                }.toLong()
+                val note = if (parts.size > 1) parts[1].trim() else "Transaksi Cepat"
+                if (amount <= 0L) {
+                    Toast.makeText(context, "Nominal tidak valid. Contoh: /tx 25000 kopi", Toast.LENGTH_SHORT).show()
+                    return
+                }
+                val sid = "tx_${UUID.randomUUID().toString().take(8)}"
+                val data = JSONObject()
+                    .put("type", if (isIncome) "income" else "expense")
+                    .put("amount", amount)
+                    .put("amount_idr", amount)
+                    .put("notes", note)
+                    .put("account_name", "Belum Ditentukan")
+                    .put("tx_datetime", LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")))
+                    .put("updated_at", nowIso)
+                repo.upsertLocalEdit("keuangan", "transactions", sid, data)
+                Toast.makeText(context, "Transaksi dicatat: ${if (isIncome) "+" else "-"}Rp $amount", Toast.LENGTH_SHORT).show()
+                onDataChanged()
+                onSelectModule("keuangan")
+                onDismiss()
+            }
+            "plan" -> {
+                val sid = "plan_${UUID.randomUUID().toString().take(8)}"
+                val isBesok = raw.lowercase().contains("besok")
+                val targetDate = if (isBesok) LocalDate.now().plusDays(1) else LocalDate.now()
+                val data = JSONObject()
+                    .put("name", raw)
+                    .put("status", "Belum Mulai")
+                    .put("plan_type", "Tugas")
+                    .put("priority", "Normal")
+                    .put("target_datetime", "$targetDate 09:00")
+                    .put("updated_at", nowIso)
+                repo.upsertLocalEdit("planer", "plans", sid, data)
+                Toast.makeText(context, "Rencana dibuat: $raw", Toast.LENGTH_SHORT).show()
+                onDataChanged()
+                onSelectModule("planer")
+                onDismiss()
+            }
+            "note" -> {
+                val parts = raw.split("|", limit = 2)
+                val title = parts[0].trim().ifBlank { "Catatan Cepat" }
+                val body = if (parts.size > 1) parts[1].trim() else ""
+                val sid = "page_${UUID.randomUUID().toString().take(8)}"
+                val data = JSONObject()
+                    .put("title", title)
+                    .put("content_text", body)
+                    .put("content", body)
+                    .put("notebook_is_locked", false)
+                    .put("updated_at", nowIso)
+                repo.upsertLocalEdit("catatan", "pages", sid, data)
+                Toast.makeText(context, "Catatan dibuat: $title", Toast.LENGTH_SHORT).show()
+                onDataChanged()
+                onSelectModule("catatan")
+                onDismiss()
+            }
+        }
+    }
 
     val hits = remember(query, revision) {
         val q = query.trim().lowercase()
@@ -125,11 +219,37 @@ fun GlobalSearchDialog(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("Ketik rencana, transaksi, atau catatan…") },
+                    placeholder = { Text("Cari atau ketik /tx, /plan, /note…") },
                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true
                 )
+                if (quickCmd != null) {
+                    val (kind, payload, col) = quickCmd
+                    val label = when (kind) {
+                        "tx" -> "QUICK ADD KEUANGAN"
+                        "plan" -> "QUICK ADD PLANER"
+                        else -> "QUICK ADD CATATAN"
+                    }
+                    val desc = when (kind) {
+                        "tx" -> payload.ifBlank { "Contoh: 25000 kopi atau +500rb gaji" }
+                        "plan" -> payload.ifBlank { "Contoh: besok 09:00 rapat" }
+                        else -> payload.ifBlank { "Contoh: judul | isi catatan" }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(TrilogyColors.BgCard)
+                            .clickable { executeQuickAdd(kind, payload) }
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(label, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, color = col)
+                        Text(desc, fontSize = 12.sp, color = TrilogyColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    }
+                }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -138,7 +258,12 @@ fun GlobalSearchDialog(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     when {
-                        query.isBlank() -> Text("Cari apa saja di Planer, Keuangan, dan Catatan.", fontSize = 12.sp, color = TrilogyColors.TextMuted)
+                        quickCmd != null -> Text("Ketuk kartu di atas untuk langsung menyimpan.", fontSize = 11.sp, color = TrilogyColors.TextMuted)
+                        query.isBlank() -> Text(
+                            "Tips Quick-Add:\n• /tx 25000 kopi gopay\n• /plan besok 09:00 rapat\n• /note Judul | Isi singkat",
+                            fontSize = 11.sp,
+                            color = TrilogyColors.TextMuted
+                        )
                         hits.isEmpty() -> Text("Tidak ada hasil untuk \"$query\".", fontSize = 12.sp, color = TrilogyColors.TextMuted)
                         else -> hits.forEach { hit ->
                             Row(

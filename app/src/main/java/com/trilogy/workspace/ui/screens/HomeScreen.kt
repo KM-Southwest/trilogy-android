@@ -31,14 +31,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.trilogy.workspace.data.LocalRepository
 import com.trilogy.workspace.ui.components.TrioOrbit3D
+import android.widget.Toast
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.tooling.preview.Preview
 import com.trilogy.workspace.ui.theme.TrilogyColors
 import com.trilogy.workspace.ui.theme.TrilogyTheme
+import org.json.JSONObject
 import java.text.NumberFormat
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.UUID
 import kotlin.math.abs
 
 private fun formatShortIdr(amount: Double): String {
@@ -158,13 +163,60 @@ fun HomeScreen(
                 Spacer(Modifier.height(10.dp))
                 TrioOrbit3D(onSelectModule = onNavigateModule)
                 Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                val ctx = LocalContext.current
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = onSyncClick,
                         colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent)
-                    ) { Text(if (pendingPush > 0) "Sync (\u2191$pendingPush)" else "Segarkan & Sync", maxLines = 1, fontSize = 12.sp) }
+                    ) { Text(if (pendingPush > 0) "Sync (\u2191$pendingPush)" else "Segarkan & Sync", maxLines = 1, fontSize = 11.sp) }
                     OutlinedButton(onClick = onOpenAccount) {
-                        Text("Setelan", color = TrilogyColors.TextPrimary, maxLines = 1, fontSize = 12.sp)
+                        Text("Setelan", color = TrilogyColors.TextPrimary, maxLines = 1, fontSize = 11.sp)
+                    }
+                    OutlinedButton(onClick = {
+                        val today = LocalDate.now().toString()
+                        val totalPlans = plans.size.coerceAtLeast(1)
+                        val donePlans = plans.count { it.data.optString("status") == "Selesai" }
+                        val pctDone = ((donePlans * 100.0) / totalPlans).toInt()
+                        val txInc = txs.filter { it.data.optString("type") == "income" }
+                            .sumOf { it.data.optDouble("amount_idr", it.data.optDouble("amount", 0.0)) }
+                        val txExp = txs.filter { it.data.optString("type") == "expense" }
+                            .sumOf { it.data.optDouble("amount_idr", it.data.optDouble("amount", 0.0)) }
+                        val body = buildString {
+                            appendLine("# Review Minggu Ini — $today")
+                            appendLine()
+                            appendLine("## Planer (Walk the Talk)")
+                            appendLine("- Tingkat selesai: $pctDone% ($donePlans selesai / ${plans.size} total)")
+                            appendLine("- Rencana aktif: ${activePlans.size}")
+                            appendLine()
+                            appendLine("## Keuangan (Rise with Purpose)")
+                            appendLine("- Total Pemasukan: Rp ${txInc.toLong()}")
+                            appendLine("- Total Pengeluaran: Rp ${txExp.toLong()}")
+                            appendLine("- Selisih Bersih: Rp ${(txInc - txExp).toLong()}")
+                            appendLine()
+                            appendLine("## Catatan (Rebound with Pride)")
+                            appendLine("- Halaman tersinkron: ${pages.size}")
+                            appendLine()
+                            appendLine("## Refleksi Minggu Depan")
+                            appendLine("- [ ] Pencapaian terbaik minggu ini")
+                            appendLine("- [ ] Pengeluaran yang bisa dihemat")
+                            appendLine("- [ ] 3 prioritas utama minggu depan")
+                        }
+                        val sid = "review_${UUID.randomUUID().toString().take(8)}"
+                        repo.upsertLocalEdit(
+                            "catatan",
+                            "pages",
+                            sid,
+                            JSONObject()
+                                .put("title", "Review Minggu Ini — $today")
+                                .put("content_text", body)
+                                .put("content", body)
+                                .put("notebook_is_locked", false)
+                                .put("updated_at", Instant.now().toString())
+                        )
+                        Toast.makeText(ctx, "Review Minggu Ini disimpan ke Catatan!", Toast.LENGTH_SHORT).show()
+                        onNavigateModule("catatan")
+                    }) {
+                        Text("Review", color = TrilogyColors.Secondary, maxLines = 1, fontSize = 11.sp)
                     }
                 }
             }
