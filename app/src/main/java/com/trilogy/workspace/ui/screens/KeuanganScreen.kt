@@ -86,8 +86,13 @@ fun KeuanganScreen(
     onDataChanged: (String) -> Unit
 ) {
     var activeTab by remember { mutableIntStateOf(0) }
+    var planSubTab by remember { mutableIntStateOf(0) }
+    var archiveSubTab by remember { mutableIntStateOf(0) }
+    var toolsSubTab by remember { mutableIntStateOf(0) }
     var privacyMode by remember { mutableStateOf(false) }
-    val tabs = listOf("Catat Transaksi", "Komitmen Finansial", "Perencanaan & Budgeting", "Summary Interaktif", "Arsip Audit", "Investasi & Alat", "Smart & Wrap", "Coming Soon")
+    var showQuickAddSheet by remember { mutableStateOf(false) }
+    val tabs = listOf("Catat", "Rencana", "Summary", "Arsip", "Alat")
+    val dirtyCount = remember(revision) { repo.countDirty() }
 
     // Auto-run due monthly recurring transactions once per month in background
     LaunchedEffect(revision) {
@@ -122,39 +127,80 @@ fun KeuanganScreen(
         if (ran > 0) onDataChanged("$ran transaksi berulang otomatis dicatat ($currentYm).")
     }
 
+    if (showQuickAddSheet) {
+        QuickAddTransactionSheet(
+            repo = repo,
+            onDismiss = { showQuickAddSheet = false },
+            onSaved = { msg ->
+                showQuickAddSheet = false
+                onDataChanged(msg)
+            }
+        )
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Column {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text("RISE WITH PURPOSE", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = TrilogyColors.TextPrimary)
-                Text("Manajemen Keuangan Pribadi Terarah", fontSize = 11.sp, color = TrilogyColors.TextMuted)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Keuangan Pribadi Terarah", fontSize = 11.sp, color = TrilogyColors.TextMuted)
+                    SyncStatusBadge(dirtyCount = dirtyCount)
+                }
             }
             OutlinedButton(onClick = { privacyMode = !privacyMode }) {
-                Text(if (privacyMode) "Tampilkan Rp" else "Sembunyi Rp", fontSize = 10.sp)
+                Text(if (privacyMode) "Tampil Rp" else "Sembunyi", fontSize = 10.sp)
             }
         }
 
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            tabs.forEachIndexed { idx, label ->
-                FilterChip(
-                    selected = activeTab == idx,
-                    onClick = { activeTab = idx },
-                    label = { Text(label, fontSize = 12.sp) }
-                )
-            }
-        }
+        // Verdict Card "Am I Okay?" + tombol + Catat Cepat (buka ModalBottomSheet)
+        FinanceVerdictCard(
+            repo = repo,
+            revision = revision,
+            privacyMode = privacyMode,
+            onQuickAddClick = { showQuickAddSheet = true }
+        )
+
+        // 5 Tab Utama (diringkas dari 8 tab agar lebih ringan di layar HP)
+        SegmentedSubTabBar(
+            options = tabs,
+            selectedIndex = activeTab,
+            onSelect = { activeTab = it }
+        )
 
         when (activeTab) {
             0 -> EntryTab(repo, revision, onDataChanged)
-            1 -> CommitmentsTab(repo, revision, onDataChanged)
-            2 -> PlanningTab(repo, revision, onDataChanged)
-            3 -> SummaryTab(repo, revision)
-            4 -> AuditTab(repo, revision, onDataChanged)
-            5 -> KeuanganToolsTab(repo, revision, onDataChanged)
-            6 -> KeuanganSmartWrapTab(repo, revision, privacyMode, onDataChanged)
-            else -> ComingSoonTab()
+            1 -> {
+                SegmentedSubTabBar(
+                    options = listOf("Komitmen", "Perencanaan"),
+                    selectedIndex = planSubTab,
+                    onSelect = { planSubTab = it }
+                )
+                if (planSubTab == 0) CommitmentsTab(repo, revision, onDataChanged)
+                else PlanningTab(repo, revision, onDataChanged)
+            }
+            2 -> SummaryTab(repo, revision)
+            3 -> {
+                SegmentedSubTabBar(
+                    options = listOf("Arsip Audit", "Roadmap"),
+                    selectedIndex = archiveSubTab,
+                    onSelect = { archiveSubTab = it }
+                )
+                if (archiveSubTab == 0) AuditTab(repo, revision, onDataChanged)
+                else ComingSoonTab()
+            }
+            else -> {
+                SegmentedSubTabBar(
+                    options = listOf("Investasi & Alat", "Smart & Wrap"),
+                    selectedIndex = toolsSubTab,
+                    onSelect = { toolsSubTab = it }
+                )
+                if (toolsSubTab == 0) KeuanganToolsTab(repo, revision, onDataChanged)
+                else KeuanganSmartWrapTab(repo, revision, privacyMode, onDataChanged)
+            }
         }
     }
 }

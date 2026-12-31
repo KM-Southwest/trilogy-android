@@ -84,6 +84,8 @@ fun KeuanganSmartWrapTab(
     onDataChanged: (String) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        KeuanganTemplatesNlpSection(repo, revision, onDataChanged)
+        KeuanganYnabRulesSection(repo, revision, privacyMode, onDataChanged)
         FinancialWrapCard(repo, revision, privacyMode)
         EmergencyFundAndWhatIfCard(repo, revision, privacyMode)
         SubscriptionTrackerCard(repo, revision, privacyMode)
