@@ -20,7 +20,10 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -134,6 +137,21 @@ fun HomeScreen(
     val todayLabel = remember {
         LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, dd MMMM yyyy", Locale("id", "ID")))
     }
+    var showUnifiedCalendar by remember { mutableStateOf(false) }
+    var showSmartInsights by remember { mutableStateOf(false) }
+    var showAutomations by remember { mutableStateOf(false) }
+    val debts = remember(revision) { repo.list("keuangan", "debts") }
+    val goals = remember(revision) { repo.list("keuangan", "savings_goals") }
+    val todayIso = remember { LocalDate.now().toString() }
+    val dueTodayCount = remember(activePlans, todayIso) {
+        activePlans.count { it.data.optString("target_datetime", "").take(10) == todayIso }
+    }
+    val overdueCount = remember(activePlans, todayIso) {
+        activePlans.count {
+            val d = it.data.optString("target_datetime", "").take(10)
+            d.length == 10 && d < todayIso
+        }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         // Hero Card + Trio Orbit 3D
@@ -217,6 +235,18 @@ fun HomeScreen(
                         onNavigateModule("catatan")
                     }) {
                         Text("Review", color = TrilogyColors.Secondary, maxLines = 1, fontSize = 11.sp)
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { showUnifiedCalendar = true }) {
+                        Text("Kalender", color = TrilogyColors.TextPrimary, maxLines = 1, fontSize = 11.sp)
+                    }
+                    OutlinedButton(onClick = { showSmartInsights = true }) {
+                        Text("Insight", color = TrilogyColors.TextPrimary, maxLines = 1, fontSize = 11.sp)
+                    }
+                    OutlinedButton(onClick = { showAutomations = true }) {
+                        Text("Aturan", color = TrilogyColors.TextPrimary, maxLines = 1, fontSize = 11.sp)
                     }
                 }
             }
@@ -483,7 +513,76 @@ private fun HomeStatCard(
                 Text(sub, fontSize = 11.sp, color = TrilogyColors.TextMuted)
             }
         }
+    
+        // Daily Briefing Card (A2 Parity)
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
+            border = BorderStroke(1.dp, TrilogyColors.BorderSubtle),
+            shape = RoundedCornerShape(14.dp),
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "⚡ Daily Briefing Hari Ini",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TrilogyColors.Secondary,
+                )
+                val todayEdits = pages.count { it.updatedAt.take(10) == todayIso }
+                val briefText = buildString {
+                    append("$dueTodayCount tugas hari ini")
+                    if (overdueCount > 0) append(" ($overdueCount overdue)")
+                    val activeDebts = debts.filter { it.data.optString("status", "Aktif") == "Aktif" }
+                    if (activeDebts.isNotEmpty()) append(" • ${activeDebts.size} utang aktif")
+                    append(if (todayEdits > 0) " • $todayEdits catatan diubah hari ini" else " • jurnal hari ini belum diisi")
+                }
+                Text(briefText, fontSize = 12.sp, color = TrilogyColors.TextPrimary)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { onNavigateModule("keuangan") }) {
+                        Text("+ Catat Biaya", color = TrilogyColors.TextPrimary, fontSize = 11.sp)
+                    }
+                    OutlinedButton(onClick = { onNavigateModule("catatan") }) {
+                        Text("Jurnal Hari Ini", color = TrilogyColors.TextPrimary, fontSize = 11.sp)
+                    }
+                }
+            }
+        }
     }
+    if (showUnifiedCalendar) {
+        UnifiedCalendarDialog(
+            plans = plans,
+            debts = debts,
+            goals = goals,
+            pages = recentPages,
+            onDismiss = { showUnifiedCalendar = false },
+            onNavigateModule = { mod ->
+                showUnifiedCalendar = false
+                onNavigateModule(mod)
+            },
+        )
+    }
+    if (showSmartInsights) {
+        SmartInsightsDialog(
+            netBalance = netBalance,
+            txs = txs,
+            plans = plans,
+            pages = pages,
+            onDismiss = { showSmartInsights = false },
+        )
+    }
+    if (showAutomations) {
+        AutomationsDialog(
+            netBalance = netBalance,
+            goals = goals,
+            overdueCount = overdueCount,
+            onDismiss = { showAutomations = false },
+            onNavigateModule = { mod ->
+                showAutomations = false
+                onNavigateModule(mod)
+            },
+        )
+    }
+
 }
 
 @Preview(showBackground = true, backgroundColor = 0xFF0C0A0D)
