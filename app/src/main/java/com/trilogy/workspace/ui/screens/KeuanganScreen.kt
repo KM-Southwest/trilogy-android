@@ -140,24 +140,58 @@ fun KeuanganScreen(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("RISE WITH PURPOSE", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = TrilogyColors.TextPrimary)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Keuangan Pribadi Terarah", fontSize = 11.sp, color = TrilogyColors.TextMuted)
-                    SyncStatusBadge(dirtyCount = dirtyCount)
-                }
+        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "RISE WITH PURPOSE",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = TrilogyColors.TextPrimary,
+                    maxLines = 1,
+                )
+                SyncStatusBadge(dirtyCount = dirtyCount)
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedButton(onClick = { compactDensity = !compactDensity }) {
-                    Text(if (compactDensity) "Lega" else "Padat", fontSize = 10.sp)
-                }
-                OutlinedButton(onClick = { privacyMode = !privacyMode }) {
-                    Text(if (privacyMode) "Tampil Rp" else "Sembunyi", fontSize = 10.sp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "Keuangan Pribadi Terarah",
+                    fontSize = 11.sp,
+                    color = TrilogyColors.TextMuted,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(
+                        onClick = { compactDensity = !compactDensity },
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        modifier = Modifier.height(32.dp),
+                    ) {
+                        Text(
+                            if (compactDensity) "Lega" else "Padat",
+                            fontSize = 11.sp,
+                            color = TrilogyColors.TextPrimary,
+                            maxLines = 1,
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { privacyMode = !privacyMode },
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        modifier = Modifier.height(32.dp),
+                    ) {
+                        Text(
+                            if (privacyMode) "Tampil Rp" else "Sembunyi",
+                            fontSize = 11.sp,
+                            color = TrilogyColors.TextPrimary,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
         }

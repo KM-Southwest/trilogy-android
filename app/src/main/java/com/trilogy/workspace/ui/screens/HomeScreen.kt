@@ -182,12 +182,18 @@ fun HomeScreen(
                 TrioOrbit3D(onSelectModule = onNavigateModule)
                 Spacer(Modifier.height(10.dp))
                 val ctx = LocalContext.current
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = onSyncClick,
+                        modifier = Modifier.weight(1f),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 6.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent)
-                    ) { Text(if (pendingPush > 0) "Sync (\u2191$pendingPush)" else "Segarkan & Sync", maxLines = 1, fontSize = 11.sp) }
-                    OutlinedButton(onClick = onOpenAccount) {
+                    ) { Text(if (pendingPush > 0) "Sync (\u2191$pendingPush)" else "Sync", maxLines = 1, fontSize = 11.sp) }
+                    OutlinedButton(
+                        onClick = onOpenAccount,
+                        modifier = Modifier.weight(1f),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                    ) {
                         Text("Setelan", color = TrilogyColors.TextPrimary, maxLines = 1, fontSize = 11.sp)
                     }
                     OutlinedButton(onClick = {
@@ -238,14 +244,26 @@ fun HomeScreen(
                     }
                 }
                 Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { showUnifiedCalendar = true }) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { showUnifiedCalendar = true },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                    ) {
                         Text("Kalender", color = TrilogyColors.TextPrimary, maxLines = 1, fontSize = 11.sp)
                     }
-                    OutlinedButton(onClick = { showSmartInsights = true }) {
+                    OutlinedButton(
+                        onClick = { showSmartInsights = true },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                    ) {
                         Text("Insight", color = TrilogyColors.TextPrimary, maxLines = 1, fontSize = 11.sp)
                     }
-                    OutlinedButton(onClick = { showAutomations = true }) {
+                    OutlinedButton(
+                        onClick = { showAutomations = true },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                    ) {
                         Text("Aturan", color = TrilogyColors.TextPrimary, maxLines = 1, fontSize = 11.sp)
                     }
                 }

@@ -259,21 +259,27 @@ fun PlanerScreen(
             ) {
                 OutlinedButton(
                     onClick = { showSmartTools = true },
+                    modifier = Modifier.weight(1f),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                     shape = RoundedCornerShape(10.dp)
                 ) {
-                    Text("Smart", fontSize = 11.sp, color = TrilogyColors.Ok)
+                    Text("Smart", fontSize = 11.sp, color = TrilogyColors.Ok, maxLines = 1)
                 }
                 OutlinedButton(
                     onClick = { showRitual = true },
+                    modifier = Modifier.weight(1f),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                     shape = RoundedCornerShape(10.dp)
                 ) {
-                    Text("Ritual", fontSize = 11.sp, color = TrilogyColors.Warn)
+                    Text("Ritual", fontSize = 11.sp, color = TrilogyColors.Warn, maxLines = 1)
                 }
                 OutlinedButton(
                     onClick = { showPomodoro = !showPomodoro },
+                    modifier = Modifier.weight(1f),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                     shape = RoundedCornerShape(10.dp)
                 ) {
-                    Text(if (showPomodoro) "Tutup Fokus" else "Fokus 25m", fontSize = 11.sp, color = TrilogyColors.Secondary)
+                    Text(if (showPomodoro) "Tutup" else "Fokus 25m", fontSize = 11.sp, color = TrilogyColors.Secondary, maxLines = 1)
                 }
             }
         }

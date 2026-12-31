@@ -739,7 +739,7 @@ fun CatatanScreen(
                         onClick = { importNbLauncher.launch(arrayOf("application/json", "*/*")) },
                         shape = RoundedCornerShape(12.dp)
                     ) {
-                        Text("Impor JSON", fontSize = 11.sp)
+                        Text("Impor JSON", fontSize = 11.sp, color = TrilogyColors.TextPrimary, maxLines = 1)
                     }
                 }
                 val unlockedPdfNotesCount = remember(blocks, pages, unlockedNotebookIds) {
