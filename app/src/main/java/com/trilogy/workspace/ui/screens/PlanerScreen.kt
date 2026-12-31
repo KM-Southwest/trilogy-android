@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,9 +14,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -66,6 +70,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -91,6 +99,8 @@ private val LocalPlanDoneTxTrigger = compositionLocalOf<(LocalRecord) -> Unit> {
 private val LocalPlanLinkNoteTrigger = compositionLocalOf<(LocalRecord) -> Unit> { {} }
 private val LocalPlanSnoozeTrigger = compositionLocalOf<(LocalRecord, Int) -> Unit> { { _, _ -> } }
 private val LocalPlanAddTrigger = compositionLocalOf<() -> Unit> { {} }
+private val LocalPlanCompactMode = compositionLocalOf<Boolean> { false }
+private val LocalPlanPinTrigger = compositionLocalOf<(LocalRecord) -> Unit> { {} }
 
 private val ymdRegex = Regex("^(\\d{4}-\\d{2}-\\d{2})")
 
@@ -119,20 +129,25 @@ fun PlanerScreen(
     var linkNotePlan by remember { mutableStateOf<LocalRecord?>(null) }
     var showPomodoro by remember { mutableStateOf(false) }
     var showRitual by remember { mutableStateOf(false) }
+    var showSmartTools by remember { mutableStateOf(false) }
+    var compactMode by remember { mutableStateOf(false) }
     var pomoWorkMode by remember { mutableStateOf(true) }
     var pomoRunning by remember { mutableStateOf(false) }
     var pomoSec by remember { mutableIntStateOf(25 * 60) }
     var undoLabel by remember { mutableStateOf<String?>(null) }
-    var undoSyncId by remember { mutableStateOf<String?>(null) }
-    var undoSnapshot by remember { mutableStateOf<String?>(null) }
+    val undoStack = remember { mutableListOf<Triple<String, String, String>>() } // (syncId, snapshot, label)
     val ctxTop = LocalContext.current
+
+    fun pushUndo(rec: LocalRecord, label: String) {
+        undoStack.add(Triple(rec.syncId, rec.data.toString(), label))
+        if (undoStack.size > 5) undoStack.removeAt(0)
+        undoLabel = label
+    }
 
     LaunchedEffect(undoLabel) {
         if (undoLabel != null) {
             delay(6000L)
             undoLabel = null
-            undoSyncId = null
-            undoSnapshot = null
         }
     }
 
@@ -153,8 +168,10 @@ fun PlanerScreen(
 
     val plans = remember(revision) {
         repo.list("planer", "plans")
+            .filterNot { it.data.optBoolean("archived", false) }
             .sortedWith(
                 compareBy<LocalRecord> { it.data.optString("status", "") == "Done" }
+                    .thenByDescending { it.data.optBoolean("pinned", false) }
                     .thenBy { extractYmd(it.data.optString("target_datetime", "")).ifEmpty { "9999-12-31" } }
                     .thenBy { it.data.optString("name", "") }
             )
@@ -162,14 +179,12 @@ fun PlanerScreen(
     val goals = remember(revision) { repo.list("planer", "goals") }
 
     fun toggleDone(rec: LocalRecord) {
-        undoSyncId = rec.syncId
-        undoSnapshot = rec.data.toString()
         val next = JSONObject(rec.data.toString())
         val isNowDone = next.optString("status", "") != "Done"
+        pushUndo(rec, if (isNowDone) "Ditandai selesai: ${next.optString("name", "")}" else "Dibuka kembali: ${next.optString("name", "")}")
         next.put("status", if (isNowDone) "Done" else "In Progress")
         next.put("progress", if (isNowDone) 100 else next.optInt("progress", 0).coerceAtMost(90))
         repo.upsertLocalEdit("planer", "plans", rec.syncId, next)
-        undoLabel = if (isNowDone) "Ditandai selesai: ${next.optString("name", "")}" else "Dibuka kembali: ${next.optString("name", "")}"
 
         // Auto-reschedule if plan has recurrence (Harian / Mingguan / Bulanan)
         val recMode = next.optString("recurrence", "Tidak")
@@ -211,16 +226,43 @@ fun PlanerScreen(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("WALK THE TALK", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = TrilogyColors.TextPrimary)
-                Text("Rencana, Kalender, & Target Pribadi", fontSize = 11.sp, color = TrilogyColors.TextMuted)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("WALK THE TALK", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = TrilogyColors.TextPrimary)
+                        SyncPendingBadge(plans.count { it.isDirty })
+                    }
+                    Text("Rencana, Kalender, & Target Pribadi", fontSize = 11.sp, color = TrilogyColors.TextMuted)
+                }
+                Button(
+                    onClick = { showAddForm = !showAddForm },
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.PlanerRed),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = "Tambah Rencana", modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (showAddForm) "Tutup" else "Rencana", fontSize = 12.sp)
+                }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(
+                    onClick = { showSmartTools = true },
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text("Smart", fontSize = 11.sp, color = TrilogyColors.Ok)
+                }
                 OutlinedButton(
                     onClick = { showRitual = true },
                     shape = RoundedCornerShape(10.dp)
@@ -231,16 +273,7 @@ fun PlanerScreen(
                     onClick = { showPomodoro = !showPomodoro },
                     shape = RoundedCornerShape(10.dp)
                 ) {
-                    Text(if (showPomodoro) "Tutup Fokus" else "Fokus", fontSize = 11.sp, color = TrilogyColors.Secondary)
-                }
-                Button(
-                    onClick = { showAddForm = !showAddForm },
-                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.PlanerRed),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Icon(Icons.Filled.Add, contentDescription = "Tambah", modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(if (showAddForm) "Tutup" else "Rencana", fontSize = 12.sp)
+                    Text(if (showPomodoro) "Tutup Fokus" else "Fokus 25m", fontSize = 11.sp, color = TrilogyColors.Secondary)
                 }
             }
         }
@@ -322,6 +355,11 @@ fun PlanerScreen(
                     label = { Text(label, fontSize = 12.sp) }
                 )
             }
+            FilterChip(
+                selected = compactMode,
+                onClick = { compactMode = !compactMode },
+                label = { Text(if (compactMode) "Ringkas ✓" else "Ringkas", fontSize = 11.sp) }
+            )
         }
 
         undoLabel?.let { label ->
@@ -347,17 +385,21 @@ fun PlanerScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                     TextButton(onClick = {
-                        val sid = undoSyncId
-                        val snap = undoSnapshot
-                        if (sid != null && snap != null) {
+                        if (undoStack.isNotEmpty()) {
+                            val (sid, snap, _) = undoStack.removeAt(undoStack.lastIndex)
                             repo.upsertLocalEdit("planer", "plans", sid, JSONObject(snap))
+                            undoLabel = undoStack.lastOrNull()?.third
                             onDataChanged("Perubahan diurungkan.")
+                        } else {
+                            undoLabel = null
                         }
-                        undoLabel = null
-                        undoSyncId = null
-                        undoSnapshot = null
                     }) {
-                        Text("URUNGKAN", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TrilogyColors.Secondary)
+                        Text(
+                            if (undoStack.size > 1) "URUNGKAN (${undoStack.size})" else "URUNGKAN",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TrilogyColors.Secondary
+                        )
                     }
                 }
             }
@@ -366,15 +408,21 @@ fun PlanerScreen(
         CompositionLocalProvider(
             LocalPlanEditTrigger provides { rec -> editingPlan = rec },
             LocalPlanDeleteTrigger provides { rec ->
-                undoSyncId = rec.syncId
-                undoSnapshot = rec.data.toString()
-                undoLabel = "Dihapus: ${rec.data.optString("name", "")}"
+                pushUndo(rec, "Dihapus: ${rec.data.optString("name", "")}")
                 repo.softDelete("planer", "plans", rec.syncId)
                 onDataChanged("Rencana '${rec.data.optString("name", "")}' dihapus (siap sync).")
             },
             LocalPlanDoneTxTrigger provides { rec -> doneTxPlan = rec },
             LocalPlanLinkNoteTrigger provides { rec -> linkNotePlan = rec },
             LocalPlanAddTrigger provides { showAddForm = true },
+            LocalPlanCompactMode provides compactMode,
+            LocalPlanPinTrigger provides { rec ->
+                val next = JSONObject(rec.data.toString())
+                val pinned = !next.optBoolean("pinned", false)
+                next.put("pinned", pinned)
+                repo.upsertLocalEdit("planer", "plans", rec.syncId, next)
+                onDataChanged(if (pinned) "Rencana disematkan ke atas." else "Semat dilepas.")
+            },
             LocalPlanSnoozeTrigger provides { rec, daysToAdd ->
                 val next = JSONObject(rec.data.toString())
                 val newDate = LocalDate.now().plusDays(daysToAdd.toLong())
@@ -432,6 +480,15 @@ fun PlanerScreen(
                 onDataChanged("Ritual Malam: ${activeToday.size} rencana digeser ke besok.")
                 showRitual = false
             }
+        )
+    }
+
+    if (showSmartTools) {
+        PlanerSmartToolsDialog(
+            plans = plans,
+            repo = repo,
+            onDismiss = { showSmartTools = false },
+            onDataChanged = onDataChanged
         )
     }
 
@@ -692,6 +749,8 @@ private fun TodayTab(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        DayTimelineMiniBar(plans)
+        WeeklyDoneMiniChart(plans)
         if (topFocus != null) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -1215,14 +1274,47 @@ private fun PlanItemCard(
     val onDeletePlan = LocalPlanDeleteTrigger.current
     val onDoneTxPlan = LocalPlanDoneTxTrigger.current
     val onLinkNotePlan = LocalPlanLinkNoteTrigger.current
+    val onSnoozeSwipe = LocalPlanSnoozeTrigger.current
+    val onPinPlan = LocalPlanPinTrigger.current
+    val compact = LocalPlanCompactMode.current
+    val haptic = LocalHapticFeedback.current
+    val isPinned = d.optBoolean("pinned", false)
     val linkedNoteTitle = d.optString("linked_page_title", "").takeIf { it.isNotBlank() && it != "null" }
     val isHabit = planType.equals("Kebiasaan", ignoreCase = true) ||
         (d.optString("recurrence", "Tidak").let { it.isNotBlank() && it != "Tidak" })
     val streakDays = d.optInt("streak_days", if (isHabit && done) 1 else 0)
+    var dragAcc by remember(rec.syncId) { mutableStateOf(0f) }
+    var hapticFired by remember(rec.syncId) { mutableStateOf(false) }
 
     Card(
         modifier = Modifier
             .fillMaxWidth()
+            .offset { IntOffset(dragAcc.coerceIn(-90f, 90f).roundToInt(), 0) }
+            .semantics { contentDescription = "Rencana $title. Geser kanan untuk selesai, geser kiri untuk tunda besok." }
+            .pointerInput(rec.syncId) {
+                detectHorizontalDragGestures(
+                    onDragStart = {
+                        dragAcc = 0f
+                        hapticFired = false
+                    },
+                    onHorizontalDrag = { _, dragAmount ->
+                        dragAcc += dragAmount
+                        if (!hapticFired && kotlin.math.abs(dragAcc) > 140f) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            hapticFired = true
+                        }
+                    },
+                    onDragEnd = {
+                        if (dragAcc > 140f) {
+                            onToggle(rec)
+                        } else if (dragAcc < -140f && !done) {
+                            onSnoozeSwipe(rec, 1)
+                        }
+                        dragAcc = 0f
+                        hapticFired = false
+                    }
+                )
+            }
             .clickable { expanded = !expanded },
         colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
         border = BorderStroke(
@@ -1247,12 +1339,12 @@ private fun PlanItemCard(
                 Spacer(Modifier.width(6.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        title,
+                        (if (isPinned) "★ " else "") + title,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 14.sp,
+                        fontSize = if (compact) 12.sp else 14.sp,
                         color = if (done) TrilogyColors.TextMuted else TrilogyColors.TextPrimary,
                         textDecoration = if (done) TextDecoration.LineThrough else TextDecoration.None,
-                        maxLines = 2,
+                        maxLines = if (compact) 1 else 2,
                         overflow = TextOverflow.Ellipsis
                     )
                     val streakBadge = if (isHabit) " · Streak ${streakDays}h" else ""
@@ -1334,8 +1426,11 @@ private fun PlanItemCard(
                     }
                 }
                 val onSnoozePlan = LocalPlanSnoozeTrigger.current
-                if (!done) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(onClick = { onPinPlan(rec) }) {
+                        Text(if (isPinned) "Lepas Pin" else "Pin Atas", fontSize = 10.sp, color = TrilogyColors.CatatanYellow)
+                    }
+                    if (!done) {
                         OutlinedButton(onClick = { onSnoozePlan(rec, 1) }) {
                             Text("Besok", fontSize = 10.sp)
                         }
