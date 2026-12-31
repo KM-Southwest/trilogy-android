@@ -33,6 +33,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.trilogy.workspace.data.LocalRepository
+import com.trilogy.workspace.ui.components.MiniActivitySparkline
+import com.trilogy.workspace.ui.components.MiniCashflowGauge
+import com.trilogy.workspace.ui.components.MiniSegmentedRing
 import com.trilogy.workspace.ui.components.TrioOrbit3D
 import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
@@ -270,27 +273,70 @@ fun HomeScreen(
             }
         }
 
-        // 3 Accent-Bar Module Stat Cards
+        val inProgCount = remember(activePlans) {
+            activePlans.count { it.data.optString("status", "") in listOf("On Progress", "In Progress", "Berjalan") }
+        }
+        val todoOnlyCount = (activePlans.size - inProgCount).coerceAtLeast(0)
+        val monthPrefix = remember { LocalDate.now().toString().take(7) }
+        val monthIncome = remember(txs, monthPrefix) {
+            txs.filter {
+                val t = safeStr(it.data, "tx_type", safeStr(it.data, "type", "")).lowercase()
+                safeStr(it.data, "occurred_at", it.updatedAt).startsWith(monthPrefix) && (t == "income" || t == "pemasukan")
+            }.sumOf { safeDouble(it.data, "amount_idr", safeDouble(it.data, "amount", 0.0)) }
+        }
+        val monthExpense = remember(txs, monthPrefix) {
+            txs.filter {
+                val t = safeStr(it.data, "tx_type", safeStr(it.data, "type", "")).lowercase()
+                safeStr(it.data, "occurred_at", it.updatedAt).startsWith(monthPrefix) && (t == "expense" || t == "pengeluaran")
+            }.sumOf { safeDouble(it.data, "amount_idr", safeDouble(it.data, "amount", 0.0)) }
+        }
+        val activeGoalsCount = remember(goals) { goals.count { it.data.optInt("is_active", 1) != 0 } }
+        val activity7d = remember(pages) {
+            val today = LocalDate.now()
+            (6 downTo 0).map { i ->
+                val d = today.minusDays(i.toLong()).toString()
+                pages.count { it.updatedAt.take(10) == d }
+            }
+        }
+
+        // 3 Accent-Bar Module Stat Cards with distinct PC-parity visuals
         HomeStatCard(
             title = "Planer — Walk the Talk",
             value = "${activePlans.size} aktif",
             sub = "$donePlansCount selesai · ${plans.size} total rencana",
             accent = TrilogyColors.PlanerRed,
-            onClick = { onNavigateModule("planer") }
+            onClick = { onNavigateModule("planer") },
+            trailing = {
+                MiniSegmentedRing(
+                    doneCount = donePlansCount,
+                    inProgressCount = inProgCount,
+                    todoCount = todoOnlyCount,
+                )
+            },
         )
         HomeStatCard(
             title = "Keuangan — Rise with Purpose",
             value = formatShortIdr(netBalance),
             sub = "${txs.size} transaksi · \u2191$pendingPush pending sync",
             accent = TrilogyColors.KeuanganOrange,
-            onClick = { onNavigateModule("keuangan") }
+            onClick = { onNavigateModule("keuangan") },
+            trailing = {
+                MiniCashflowGauge(
+                    income = monthIncome,
+                    expense = monthExpense,
+                    goalsCount = activeGoalsCount,
+                )
+            },
         )
         HomeStatCard(
             title = "Catatan — Rebound with Pride",
             value = "${pages.size} halaman",
             sub = "${notebooks.size} notebook" + if (lockedNbCount > 0) " ($lockedNbCount terkunci)" else "",
             accent = TrilogyColors.CatatanYellow,
-            onClick = { onNavigateModule("catatan") }
+            onClick = { onNavigateModule("catatan") },
+            trailing = {
+                MiniActivitySparkline(counts = activity7d)
+            },
         )
 
         if (appMode != "Ringan") {
@@ -541,6 +587,7 @@ fun HomeScreen(
             debts = debts,
             goals = goals,
             pages = recentPages,
+            txs = txs,
             onDismiss = { showUnifiedCalendar = false },
             onNavigateModule = { mod ->
                 showUnifiedCalendar = false
@@ -578,7 +625,8 @@ private fun HomeStatCard(
     value: String,
     sub: String,
     accent: Color,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     Card(
         onClick = onClick,
@@ -594,11 +642,21 @@ private fun HomeStatCard(
                     .height(3.dp)
                     .background(accent)
             )
-            Column(modifier = Modifier.padding(14.dp)) {
-                Text(title, fontSize = 11.sp, color = TrilogyColors.TextMuted)
-                Spacer(Modifier.height(3.dp))
-                Text(value, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = TrilogyColors.TextPrimary)
-                Text(sub, fontSize = 11.sp, color = TrilogyColors.TextMuted)
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(title, fontSize = 11.sp, color = TrilogyColors.TextMuted)
+                    Spacer(Modifier.height(3.dp))
+                    Text(value, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, color = TrilogyColors.TextPrimary)
+                    Text(sub, fontSize = 11.sp, color = TrilogyColors.TextMuted)
+                }
+                if (trailing != null) {
+                    Spacer(Modifier.width(8.dp))
+                    trailing()
+                }
             }
         }
     }
