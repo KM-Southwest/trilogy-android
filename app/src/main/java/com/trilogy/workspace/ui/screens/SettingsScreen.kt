@@ -317,7 +317,7 @@ private fun SecurityCloudTab(
                         }
                     },
                     modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent)
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent, contentColor = TrilogyColors.TextPrimary)
                 ) { Text("Login") }
             } else {
                 Row(
@@ -371,7 +371,7 @@ private fun SecurityCloudTab(
             Button(
                 onClick = onSync,
                 modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent)
+                colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent, contentColor = TrilogyColors.TextPrimary)
             ) {
                 Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
@@ -440,7 +440,7 @@ private fun SecurityCloudTab(
             confirmButton = {
                 Button(
                     enabled = newPin.trim().length >= 4,
-                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent, contentColor = TrilogyColors.TextPrimary),
                     onClick = {
                         if (key == "master") PinSecurity.setMasterPin(repo, newPin.trim())
                         else PinSecurity.setModulePin(repo, key, newPin.trim())
@@ -540,7 +540,7 @@ private fun BackupSystemTab(
                 Button(
                     onClick = onSync,
                     modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent)
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent, contentColor = TrilogyColors.TextPrimary)
                 ) { Text("Delta Sync", fontSize = 12.sp) }
                 OutlinedButton(onClick = onFullSync, modifier = Modifier.weight(1f)) {
                     Text("Tarik Ulang Semua", fontSize = 11.sp)
@@ -676,7 +676,7 @@ private fun BackupSystemTab(
             confirmButton = {
                 Button(
                     enabled = !resetBusy,
-                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Danger),
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Danger, contentColor = TrilogyColors.TextPrimary),
                     onClick = {
                         if (confirmTxt.trim() != "RESET") {
                             errMsg = "Wajib ketik persis kata 'RESET'."

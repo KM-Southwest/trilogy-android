@@ -246,7 +246,7 @@ private fun CrashRecoveryScreen(
                     clipboard.setText(androidx.compose.ui.text.AnnotatedString(trace))
                     android.widget.Toast.makeText(context, "Log error disalin!", android.widget.Toast.LENGTH_SHORT).show()
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent, contentColor = TrilogyColors.TextPrimary),
                 modifier = Modifier.weight(1f)
             ) { Text("Salin Error", fontSize = 12.sp, maxLines = 1) }
             OutlinedButton(
@@ -665,7 +665,7 @@ fun TrilogyApp(
             confirmButton = {
                 Button(
                     enabled = qTitle.isNotBlank(),
-                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent, contentColor = TrilogyColors.TextPrimary),
                     onClick = {
                         val nowStr = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
                         val nowIso = java.time.Instant.now().toString()
@@ -726,7 +726,7 @@ fun TrilogyApp(
             },
             confirmButton = {
                 Button(
-                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent, contentColor = TrilogyColors.TextPrimary),
                     onClick = {
                         showBackupReminder = false
                         triggerSync(forceFullPull = false)
@@ -765,7 +765,7 @@ fun TrilogyApp(
             },
             confirmButton = {
                 Button(
-                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent, contentColor = TrilogyColors.TextPrimary),
                     onClick = {
                         showAuthWarning = false
                         settingsInitialTab = 2 // Langsung ke tab Keamanan & Cloud (form login)
@@ -926,7 +926,7 @@ fun TrilogyApp(
                             pinError = "Master PIN salah."
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent)
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent, contentColor = TrilogyColors.TextPrimary)
                 ) { Text("Buka") }
             }
         )
@@ -970,7 +970,7 @@ fun TrilogyApp(
                             pinError = "PIN ${target.label} salah."
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent)
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent, contentColor = TrilogyColors.TextPrimary)
                 ) { Text("Buka") }
             },
             dismissButton = {
@@ -1043,7 +1043,7 @@ private fun AccountScreen(
                         }
                     },
                     modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent)
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent, contentColor = TrilogyColors.TextPrimary)
                 ) { Text("Login") }
             } else {
                 Row(
@@ -1084,7 +1084,7 @@ private fun AccountScreen(
             Button(
                 onClick = onSync,
                 modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent)
+                colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent, contentColor = TrilogyColors.TextPrimary)
             ) { Text("Sinkron & Verifikasi Dekripsi") }
         }
     }

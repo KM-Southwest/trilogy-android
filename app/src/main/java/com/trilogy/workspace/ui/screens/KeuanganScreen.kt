@@ -486,7 +486,7 @@ private fun EntryTab(repo: LocalRepository, revision: Int, onDataChanged: (Strin
                 }) { Text("★ Template", fontSize = 11.sp) }
                 Button(
                     modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent, contentColor = TrilogyColors.TextPrimary),
                     onClick = {
                         val valNum = amount.replace(".", "").replace(",", ".").toDoubleOrNull() ?: 0.0
                         if (valNum <= 0.0) {
@@ -613,7 +613,7 @@ private fun EntryTab(repo: LocalRepository, revision: Int, onDataChanged: (Strin
             },
             confirmButton = {
                 Button(
-                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent, contentColor = TrilogyColors.TextPrimary),
                     onClick = {
                         val nm = accName.trim()
                         if (nm.isNotEmpty()) {
@@ -683,7 +683,7 @@ private fun EntryTab(repo: LocalRepository, revision: Int, onDataChanged: (Strin
                             }) { Text("Isi Form", fontSize = 10.sp) }
                             Button(
                                 enabled = amt > 0.0,
-                                colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                                colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent, contentColor = TrilogyColors.TextPrimary),
                                 onClick = {
                                     val nowStr = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
                                     val sid = "tx-a-${UUID.randomUUID().toString().take(12)}"
@@ -751,7 +751,7 @@ private fun CommitmentsTab(repo: LocalRepository, revision: Int, onDataChanged: 
                 OutlinedTextField(value = debtName, onValueChange = { debtName = it }, label = { Text("Sumber hutang") }, singleLine = true, modifier = Modifier.weight(1f))
                 OutlinedTextField(value = debtAmt, onValueChange = { debtAmt = it }, label = { Text("Nominal") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(0.7f))
                 Button(
-                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent, contentColor = TrilogyColors.TextPrimary),
                     onClick = {
                         val amt = debtAmt.replace(".", "").replace(",", ".").toDoubleOrNull() ?: 0.0
                         if (debtName.isNotBlank() && amt > 0.0) {
@@ -838,7 +838,7 @@ private fun CommitmentsTab(repo: LocalRepository, revision: Int, onDataChanged: 
                 OutlinedTextField(value = recvName, onValueChange = { recvName = it }, label = { Text("Nama peminjam") }, singleLine = true, modifier = Modifier.weight(1f))
                 OutlinedTextField(value = recvAmt, onValueChange = { recvAmt = it }, label = { Text("Nominal") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(0.7f))
                 Button(
-                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent, contentColor = TrilogyColors.TextPrimary),
                     onClick = {
                         val amt = recvAmt.replace(".", "").replace(",", ".").toDoubleOrNull() ?: 0.0
                         if (recvName.isNotBlank() && amt > 0.0) {
@@ -899,7 +899,7 @@ private fun PlanningTab(repo: LocalRepository, revision: Int, onDataChanged: (St
                 OutlinedTextField(value = gName, onValueChange = { gName = it }, label = { Text("Nama target") }, singleLine = true, modifier = Modifier.weight(1f))
                 OutlinedTextField(value = gTarget, onValueChange = { gTarget = it }, label = { Text("Target Rp") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(0.7f))
                 Button(
-                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent, contentColor = TrilogyColors.TextPrimary),
                     onClick = {
                         val tgt = gTarget.replace(".", "").replace(",", ".").toDoubleOrNull() ?: 0.0
                         if (gName.isNotBlank() && tgt > 0.0) {
@@ -946,7 +946,7 @@ private fun PlanningTab(repo: LocalRepository, revision: Int, onDataChanged: (St
                 OutlinedTextField(value = pTitle, onValueChange = { pTitle = it }, label = { Text("Judul jadwal") }, singleLine = true, modifier = Modifier.weight(1f))
                 OutlinedTextField(value = pAmt, onValueChange = { pAmt = it }, label = { Text("Nominal") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(0.7f))
                 Button(
-                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent, contentColor = TrilogyColors.TextPrimary),
                     onClick = {
                         val amt = pAmt.replace(".", "").replace(",", ".").toDoubleOrNull() ?: 0.0
                         if (pTitle.isNotBlank() && amt > 0.0) {
@@ -986,7 +986,7 @@ private fun PlanningTab(repo: LocalRepository, revision: Int, onDataChanged: (St
                 OutlinedTextField(value = rName, onValueChange = { rName = it }, label = { Text("Nama rutin") }, singleLine = true, modifier = Modifier.weight(1f))
                 OutlinedTextField(value = rAmt, onValueChange = { rAmt = it }, label = { Text("Nominal") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(0.7f))
                 Button(
-                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent, contentColor = TrilogyColors.TextPrimary),
                     onClick = {
                         val amt = rAmt.replace(".", "").replace(",", ".").toDoubleOrNull() ?: 0.0
                         if (rName.isNotBlank() && amt > 0.0) {
@@ -1158,7 +1158,7 @@ private fun PlanningTab(repo: LocalRepository, revision: Int, onDataChanged: (St
             },
             confirmButton = {
                 Button(
-                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent, contentColor = TrilogyColors.TextPrimary),
                     onClick = {
                         val extra = addAmt.replace(".", "").replace(",", ".").toDoubleOrNull() ?: 0.0
                         if (extra > 0.0) {
@@ -1459,7 +1459,7 @@ private fun SummaryTab(repo: LocalRepository, revision: Int) {
                 ) { Text("Detail Rumus & Jarak Beli", fontSize = 10.sp) }
                 Button(
                     modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent, contentColor = TrilogyColors.TextPrimary),
                     onClick = {
                         val res = SummaryPdfHelper.exportSummaryPdf(
                             context = context,
@@ -1705,7 +1705,7 @@ private fun AuditTab(repo: LocalRepository, revision: Int, onDataChanged: (Strin
             },
             confirmButton = {
                 Button(
-                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent, contentColor = TrilogyColors.TextPrimary),
                     onClick = {
                         val valNum = editAmt.replace(".", "").replace(",", ".").toDoubleOrNull() ?: 0.0
                         if (valNum > 0.0) {

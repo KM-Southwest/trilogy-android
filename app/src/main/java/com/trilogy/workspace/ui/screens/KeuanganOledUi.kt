@@ -221,7 +221,7 @@ fun FinanceVerdictCard(
                 }
                 Button(
                     onClick = onQuickAddClick,
-                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent, contentColor = TrilogyColors.TextPrimary),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.heightIn(min = 44.dp)
                 ) {
@@ -437,7 +437,7 @@ fun QuickAddTransactionSheet(
                         )
                         onSaved("Tercatat: ${if (txType == "income") "+" else "−"}${fmtRpOled(amt, false)} · $nm")
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent, contentColor = TrilogyColors.TextPrimary),
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                 ) { Text("Simpan", fontWeight = FontWeight.Bold) }
             }

@@ -244,7 +244,7 @@ fun PlanerScreen(
                 }
                 Button(
                     onClick = { showAddForm = !showAddForm },
-                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.PlanerRed),
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.PlanerRed, contentColor = TrilogyColors.TextPrimary),
                     shape = RoundedCornerShape(10.dp)
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = "Tambah Rencana", modifier = Modifier.size(16.dp))
@@ -575,7 +575,7 @@ fun PlanerScreen(
                         }
                         doneTxPlan = null
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent)
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent, contentColor = TrilogyColors.TextPrimary)
                 ) { Text("Simpan") }
             },
             dismissButton = { TextButton(onClick = { doneTxPlan = null }) { Text("Batal") } }
@@ -705,7 +705,7 @@ private fun AddPlanCard(
                 },
                 modifier = Modifier.fillMaxWidth(),
                 enabled = name.isNotBlank(),
-                colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent)
+                colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent, contentColor = TrilogyColors.TextPrimary)
             ) { Text("Simpan Rencana") }
         }
     }
@@ -1125,7 +1125,7 @@ private fun GoalsTab(
                     },
                     enabled = title.isNotBlank(),
                     modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent)
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent, contentColor = TrilogyColors.TextPrimary)
                 ) { Text("Simpan Target") }
             }
         }
@@ -1735,7 +1735,7 @@ private fun EditPlanDialog(
         },
         confirmButton = {
             Button(
-                colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent, contentColor = TrilogyColors.TextPrimary),
                 onClick = {
                     val next = JSONObject(orig.toString())
                     next.put("name", name.trim().ifEmpty { "Rencana" })
@@ -1895,7 +1895,7 @@ private fun DailyRitualDialog(
             if (mode == 0 && overdue.isNotEmpty()) {
                 Button(
                     onClick = { onRescheduleOverdueToToday(overdue) },
-                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.PlanerRed)
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.PlanerRed, contentColor = TrilogyColors.TextPrimary)
                 ) { Text("Geser Overdue ke Hari Ini") }
             } else if (mode == 1 && activeToday.isNotEmpty()) {
                 Button(

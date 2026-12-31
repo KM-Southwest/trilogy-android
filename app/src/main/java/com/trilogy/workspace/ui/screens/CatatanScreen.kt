@@ -790,7 +790,7 @@ fun CatatanScreen(
                     Button(
                         onClick = { showQuickCapture = true },
                         modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                        colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent, contentColor = TrilogyColors.TextPrimary),
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1037,7 +1037,7 @@ fun CatatanScreen(
                             lockError = "Password notebook tidak cocok."
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent)
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent, contentColor = TrilogyColors.TextPrimary)
                 ) { Text("Buka") }
             },
             dismissButton = {
@@ -1075,7 +1075,7 @@ fun CatatanScreen(
             confirmButton = {
                 Button(
                     enabled = newPw.isNotBlank(),
-                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent, contentColor = TrilogyColors.TextPrimary),
                     onClick = {
                         val next = JSONObject(nb.data.toString())
                             .put("is_locked", 1)
@@ -1168,7 +1168,7 @@ fun CatatanScreen(
             confirmButton = {
                 Button(
                     enabled = newTitle.isNotBlank(),
-                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent, contentColor = TrilogyColors.TextPrimary),
                     onClick = {
                         val t = newTitle.trim()
                         val next = JSONObject(rec.data.toString())
@@ -1306,7 +1306,7 @@ fun CatatanScreen(
             confirmButton = {
                 Button(
                     enabled = qcTitle.isNotBlank() || qcBody.isNotBlank(),
-                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent, contentColor = TrilogyColors.TextPrimary),
                     onClick = {
                         val now = Instant.now().toString()
                         val inboxNb = notebooks.firstOrNull {
@@ -1454,7 +1454,7 @@ fun CatatanScreen(
             text = { Text("Keluar sekarang akan membuang perubahan yang belum disimpan pada halaman ini.", fontSize = 12.sp, color = TrilogyColors.TextMuted) },
             confirmButton = {
                 Button(
-                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Danger),
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Danger, contentColor = TrilogyColors.TextPrimary),
                     onClick = {
                         showUnsavedConfirm = false
                         editorHasUnsaved = false
@@ -1559,7 +1559,7 @@ fun CatatanScreen(
                         }
                         showNewDialog = false
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent)
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent, contentColor = TrilogyColors.TextPrimary)
                 ) { Text("Buat") }
             },
             dismissButton = {
@@ -2098,7 +2098,7 @@ private fun PageEditorView(
                                 Button(
                                     onClick = { onSaveOtherPage(sp, spBody) },
                                     modifier = Modifier.fillMaxWidth(),
-                                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent)
+                                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent, contentColor = TrilogyColors.TextPrimary)
                                 ) { Text("Simpan Hal 2", fontSize = 10.sp) }
                             }
                         }
@@ -2150,7 +2150,7 @@ private fun PageEditorView(
                     }
                     Button(
                         onClick = { onSave(title.trim().ifEmpty { "Halaman" }, body) },
-                        colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent)
+                        colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent, contentColor = TrilogyColors.TextPrimary)
                     ) {
                         Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
@@ -2413,7 +2413,7 @@ private fun PageEditorView(
             confirmButton = {
                 Button(
                     enabled = textVal.isNotBlank(),
-                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent, contentColor = TrilogyColors.TextPrimary),
                     onClick = {
                         onAddBlock(bType, textVal.trimEnd())
                         newBlockDialogType = null

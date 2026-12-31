@@ -190,7 +190,7 @@ fun HomeScreen(
                         onClick = onSyncClick,
                         modifier = Modifier.weight(1f),
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 6.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent)
+                        colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent, contentColor = TrilogyColors.TextPrimary)
                     ) { Text(if (pendingPush > 0) "Sync (\u2191$pendingPush)" else "Sync", maxLines = 1, fontSize = 11.sp) }
                     OutlinedButton(
                         onClick = onOpenAccount,
