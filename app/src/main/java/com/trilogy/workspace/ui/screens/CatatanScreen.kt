@@ -108,6 +108,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.trilogy.workspace.data.LocalRecord
 import com.trilogy.workspace.data.LocalRepository
+import com.trilogy.workspace.data.TrilogySyncBridge
 import androidx.compose.ui.tooling.preview.Preview
 import com.trilogy.workspace.ui.theme.TrilogyColors
 import com.trilogy.workspace.ui.theme.TrilogyTheme
@@ -190,13 +191,7 @@ fun CatatanScreen(
     var lastUnlockTouchMs by remember { mutableStateOf(0L) }
     var lockPromptNotebook by remember { mutableStateOf<LocalRecord?>(null) }
 
-    BackHandler(enabled = selectedPage != null || selectedNote != null || selectedNotebook != null) {
-        when {
-            selectedPage != null -> selectedPage = null
-            selectedNote != null -> selectedNote = null
-            selectedNotebook != null -> selectedNotebook = null
-        }
-    }
+
 
     // Auto-lock unlocked private notebooks after 5 minutes of inactivity (parity with PC _setup_auto_lock)
     androidx.compose.runtime.LaunchedEffect(unlockedNotebookIds, lastUnlockTouchMs) {
@@ -225,6 +220,21 @@ fun CatatanScreen(
     var headerCollapsed by remember { mutableStateOf(false) }
     var editorHasUnsaved by remember { mutableStateOf(false) }
     var showUnsavedConfirm by remember { mutableStateOf(false) }
+    var showBacklinksDialog by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = selectedPage != null || selectedNote != null || selectedNotebook != null) {
+        when {
+            selectedPage != null -> {
+                if (editorHasUnsaved) showUnsavedConfirm = true
+                else {
+                    headerCollapsed = false
+                    selectedPage = null
+                }
+            }
+            selectedNote != null -> selectedNote = null
+            selectedNotebook != null -> selectedNotebook = null
+        }
+    }
 
     val screenCtx = LocalContext.current
     androidx.compose.runtime.LaunchedEffect(Unit) {
@@ -347,6 +357,48 @@ fun CatatanScreen(
                 }
             }
             if (currentPage != null) {
+                val backlinks = remember(currentPage.syncId, revision) {
+                    TrilogySyncBridge.getCatatanBacklinks(repo, currentPage.syncId)
+                }
+                if (backlinks.isNotEmpty()) {
+                    OutlinedButton(
+                        onClick = { showBacklinksDialog = true },
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                    ) {
+                        Text(
+                            "Ditautkan oleh ${backlinks.size} item lintas modul (lihat)",
+                            fontSize = 11.sp,
+                            color = TrilogyColors.Secondary,
+                        )
+                    }
+                }
+                if (showBacklinksDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showBacklinksDialog = false },
+                        containerColor = TrilogyColors.BgSurface,
+                        title = { Text("Terkait di Modul Lain", color = TrilogyColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp) },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                backlinks.forEach { bl ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(TrilogyColors.BgCard)
+                                            .padding(10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("[${bl.moduleLabel}] ${bl.title}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TrilogyColors.TextPrimary)
+                                            Text(bl.detail, fontSize = 11.sp, color = TrilogyColors.TextMuted)
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        confirmButton = { TextButton(onClick = { showBacklinksDialog = false }) { Text("Tutup") } }
+                    )
+                }
                 TextButton(onClick = { headerCollapsed = true }) {
                     Text("\u25B2", color = TrilogyColors.Secondary, fontSize = 14.sp)
                 }

@@ -12,6 +12,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -55,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.trilogy.workspace.alarm.AlarmHelper
 import com.trilogy.workspace.data.LocalRepository
+import com.trilogy.workspace.data.TrilogySyncBridge
 import com.trilogy.workspace.ui.theme.TrilogyColors
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -246,6 +249,7 @@ fun KeuanganScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EntryTab(repo: LocalRepository, revision: Int, onDataChanged: (String) -> Unit) {
     var txMode by remember { mutableStateOf("expense") } // income | expense | transfer
@@ -322,12 +326,16 @@ private fun EntryTab(repo: LocalRepository, revision: Int, onDataChanged: (Strin
             val fxScope = rememberCoroutineScope()
             val fxCtx = LocalContext.current
             var liveFx by remember { mutableStateOf(mapOf("Rp" to "1", "USD" to "16000", "EUR" to "17400", "SGD" to "12000", "JPY" to "108", "MYR" to "3600")) }
-            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 liveFx.forEach { (cur, rateStr) ->
                     FilterChip(
                         selected = currency == cur,
                         onClick = { currency = cur; fxRate = rateStr },
-                        label = { Text(cur, fontSize = 10.sp) }
+                        label = { Text(cur, fontSize = 11.sp) }
                     )
                 }
                 OutlinedButton(onClick = {
@@ -342,7 +350,7 @@ private fun EntryTab(repo: LocalRepository, revision: Int, onDataChanged: (Strin
                             Toast.makeText(fxCtx, "Gagal ambil kurs: ${err.message}", Toast.LENGTH_SHORT).show()
                         }
                     }
-                }) { Text("\u21BB Kurs Live", fontSize = 10.sp) }
+                }) { Text("\u21BB Kurs Live", fontSize = 11.sp) }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
@@ -911,9 +919,16 @@ private fun PlanningTab(repo: LocalRepository, revision: Int, onDataChanged: (St
                         Text(d.optString("name", "-"), fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                         Text("${(pct * 100).toInt()}%", fontSize = 11.sp, color = TrilogyColors.Secondary)
                         Spacer(Modifier.padding(start = 6.dp))
-                        OutlinedButton(onClick = {
-                            savingGoalTarget = r
-                        }) { Text("+ Nabung", fontSize = 10.sp) }
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            OutlinedButton(
+                                onClick = { linkGoalTarget = r },
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            ) { Text("Note", fontSize = 10.sp) }
+                            OutlinedButton(
+                                onClick = { savingGoalTarget = r },
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            ) { Text("+ Nabung", fontSize = 10.sp) }
+                        }
                     }
                     LinearProgressIndicator(progress = { pct }, modifier = Modifier.fillMaxWidth(), color = TrilogyColors.AccentBright)
                     Text("${formatIdr(cur)} / ${formatIdr(tgt)}", fontSize = 11.sp, color = TrilogyColors.TextMuted)
@@ -1002,6 +1017,117 @@ private fun PlanningTab(repo: LocalRepository, revision: Int, onDataChanged: (St
                 }
             }
         }
+    }
+
+    // Mode Expert (4 Skenario Proyeksi Cashflow — paritas PC expert_mode_tab.py)
+    val debtsForExp = remember(revision) { repo.list("keuangan", "debts").filter { it.data.optString("status", "Aktif") == "Aktif" } }
+    val accsForExp = remember(revision) { repo.list("keuangan", "accounts") }
+    val txsForExp = remember(revision) { repo.list("keuangan", "transactions") }
+    val curBalanceExp = remember(accsForExp, txsForExp) {
+        val init = accsForExp.sumOf { it.data.optDouble("initial_balance", 0.0) }
+        val inc = txsForExp.filter { it.data.optString("tx_type", it.data.optString("type")) == "income" }
+            .sumOf { it.data.optDouble("amount_idr", it.data.optDouble("amount", 0.0)) }
+        val exp = txsForExp.filter { it.data.optString("tx_type", it.data.optString("type")) == "expense" }
+            .sumOf { it.data.optDouble("amount_idr", it.data.optDouble("amount", 0.0)) }
+        init + inc - exp
+    }
+    val totalDebtExp = remember(debtsForExp) {
+        debtsForExp.sumOf { it.data.optDouble("remaining", it.data.optDouble("installment_amount", 0.0)) }
+    }
+    val totalGoalRemExp = remember(goals) {
+        goals.filter { it.data.optInt("is_active", 1) != 0 }.sumOf {
+            (it.data.optDouble("target_amount", 0.0) - it.data.optDouble("current_saved", 0.0)).coerceAtLeast(0.0)
+        }
+    }
+    val totalVarIncExp = remember(planned) {
+        planned.filter { it.data.optString("status", "pending").lowercase() in listOf("pending", "aktif", "") }
+            .sumOf { it.data.optDouble("estimated_amount", it.data.optDouble("amount", 0.0)) }
+    }
+    val fixedVal = expertFixedIncome.replace(".", "").replace(",", ".").toDoubleOrNull() ?: 0.0
+    val projIncome = when (expertScenario) {
+        0 -> fixedVal * 3.0
+        1 -> totalVarIncExp
+        2 -> fixedVal * 3.0 + totalVarIncExp
+        else -> totalVarIncExp
+    }
+    val horizonDays = if (expertScenario == 3) 30 else 90
+    val totalOblig = totalDebtExp + totalGoalRemExp
+    val dailyExpertLimit = ((curBalanceExp + projIncome - totalOblig) / horizonDays.toDouble()).coerceAtLeast(0.0)
+
+    Card(colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Mode Expert · Proyeksi 4 Skenario", fontWeight = FontWeight.Bold, color = TrilogyColors.Secondary)
+            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("1. Tetap", "2. Tdk Tetap", "3. Campuran", "4. Terbatas").forEachIndexed { idx, lbl ->
+                    FilterChip(
+                        selected = expertScenario == idx,
+                        onClick = { expertScenario = idx },
+                        label = { Text(lbl, fontSize = 11.sp) }
+                    )
+                }
+            }
+            if (expertScenario == 0 || expertScenario == 2) {
+                OutlinedTextField(
+                    value = expertFixedIncome,
+                    onValueChange = { expertFixedIncome = it },
+                    label = { Text("Penghasilan tetap / bulan (Rp)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Column {
+                    Text("Proyeksi Masuk", fontSize = 10.sp, color = TrilogyColors.TextMuted)
+                    Text(formatIdr(projIncome), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TrilogyColors.Ok)
+                }
+                Column {
+                    Text("Total Kewajiban", fontSize = 10.sp, color = TrilogyColors.TextMuted)
+                    Text(formatIdr(totalOblig), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TrilogyColors.Danger)
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text("Limit / Hari ($horizonDays hr)", fontSize = 10.sp, color = TrilogyColors.TextMuted)
+                    Text(formatIdr(dailyExpertLimit), fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = TrilogyColors.Secondary)
+                }
+            }
+        }
+    }
+
+    linkGoalTarget?.let { gRec ->
+        val openPages = remember(revision) {
+            repo.list("catatan", "pages").filter {
+                val lk = it.data.opt("notebook_is_locked")
+                lk != true && lk != 1 && lk != "1" && lk != "true"
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { linkGoalTarget = null },
+            containerColor = TrilogyColors.BgSurface,
+            title = { Text("Tautkan Catatan ke '${gRec.data.optString("name", "Goal")}'", color = TrilogyColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (openPages.isEmpty()) {
+                        Text("Belum ada halaman Catatan terbuka.", color = TrilogyColors.TextMuted, fontSize = 12.sp)
+                    } else {
+                        openPages.take(12).forEach { pg ->
+                            OutlinedButton(
+                                modifier = Modifier.fillMaxWidth(),
+                                onClick = {
+                                    val oldNotes = gRec.data.optString("notes", "").trim()
+                                    val marker = "catatan://note/${pg.syncId}"
+                                    val nextNotes = if (oldNotes.contains(pg.syncId)) oldNotes else listOf(oldNotes, marker).filter { it.isNotBlank() }.joinToString("\n")
+                                    val next = JSONObject(gRec.data.toString()).put("notes", nextNotes)
+                                    repo.upsertLocalEdit("keuangan", "savings_goals", gRec.syncId, next)
+                                    linkGoalTarget = null
+                                    onDataChanged("Catatan '${pg.data.optString("title", "Halaman")}' ditautkan ke target!")
+                                }
+                            ) { Text(pg.data.optString("title", "Halaman"), maxLines = 1, fontSize = 12.sp) }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { linkGoalTarget = null }) { Text("Tutup") } }
+        )
     }
 
     savingGoalTarget?.let { rec ->
@@ -1122,7 +1248,13 @@ private fun SummaryTab(repo: LocalRepository, revision: Int) {
 
     Card(colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Ekspor & Filter Cepat", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TrilogyColors.Secondary)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Ekspor & Filter Cepat", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TrilogyColors.Secondary)
+                OutlinedButton(
+                    onClick = { TrilogySyncBridge.exportAndShareMonthlyReport(context, repo) },
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                ) { Text("Laporan HTML", fontSize = 11.sp) }
+            }
             Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 months.forEach { m ->
                     FilterChip(

@@ -91,6 +91,7 @@ import com.trilogy.workspace.cloud.SecureStore
 import com.trilogy.workspace.cloud.SupabaseClient
 import com.trilogy.workspace.cloud.SyncForegroundService
 import com.trilogy.workspace.data.LocalRepository
+import com.trilogy.workspace.data.TrilogySyncBridge
 import com.trilogy.workspace.ui.screens.CatatanScreen
 import com.trilogy.workspace.ui.screens.AutomationsDialog
 import com.trilogy.workspace.ui.screens.GlobalSearchDialog
@@ -404,6 +405,7 @@ fun TrilogyApp(
                 res.onSuccess {
                     store.lastSyncAt = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
                     store.lastFullBackupMillis = System.currentTimeMillis()
+                    runCatching { TrilogySyncBridge.syncFinanceToPlaner(repo) }
                     dataRevision++
                     statusMsg = if (it.decryptErrors > 0) {
                         "Tersinkron (↑${it.pushedCount}), tapi ${it.decryptErrors} record gagal dekripsi (cek passphrase)."

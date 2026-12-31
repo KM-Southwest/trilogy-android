@@ -358,7 +358,7 @@ fun PlanerScreen(
                 FilterChip(
                     selected = activeTab == idx,
                     onClick = { activeTab = idx },
-                    label = { Text(label, fontSize = 12.sp) }
+                    label = { Text(label, fontSize = 11.sp, maxLines = 1) }
                 )
             }
             FilterChip(
