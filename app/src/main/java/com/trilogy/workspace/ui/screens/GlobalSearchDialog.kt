@@ -73,6 +73,7 @@ fun GlobalSearchDialog(
     onDismiss: () -> Unit,
     onSelectModule: (String) -> Unit,
     onDataChanged: () -> Unit = {},
+    onOpenTool: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     var query by remember { mutableStateOf("") }
@@ -100,6 +101,9 @@ fun GlobalSearchDialog(
         qLow.startsWith("t:") -> Triple("plan", qTrim.drop(2).trim(), TrilogyColors.PlanerRed)
         qLow.startsWith("/note ") -> Triple("note", qTrim.drop(6).trim(), TrilogyColors.CatatanYellow)
         qLow.startsWith("c:") -> Triple("note", qTrim.drop(2).trim(), TrilogyColors.CatatanYellow)
+        qLow == ">kalender" || qLow == "/kalender" -> Triple("tool_calendar", "Buka Kalender Terpadu (3 Layer)", TrilogyColors.Secondary)
+        qLow == ">insight" || qLow == "/insight" -> Triple("tool_insights", "Buka Smart Insight Lokal", TrilogyColors.Ok)
+        qLow == ">aturan" || qLow == "/aturan" -> Triple("tool_automations", "Cek Aturan Otomatis (IF → THEN)", TrilogyColors.Warn)
         else -> null
     }
 
@@ -107,6 +111,9 @@ fun GlobalSearchDialog(
         if (raw.isBlank()) return
         val nowIso = Instant.now().toString()
         when (kind) {
+            "tool_calendar" -> { onOpenTool("calendar"); return }
+            "tool_insights" -> { onOpenTool("insights"); return }
+            "tool_automations" -> { onOpenTool("automations"); return }
             "tx" -> {
                 val isIncome = raw.startsWith("+")
                 val cleaned = raw.removePrefix("+").trim()

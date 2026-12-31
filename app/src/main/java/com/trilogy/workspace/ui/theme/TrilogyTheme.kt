@@ -3,6 +3,9 @@ package com.trilogy.workspace.ui.theme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 
 data class ThemePreset(
@@ -74,13 +77,13 @@ object TrilogyThemes {
 }
 
 object TrilogyColors {
-    var BgRoot = Color(0xFF0C0A0D)
-    var BgSurface = Color(0xFF151117)
-    var BgCard = Color(0xFF1C1620)
+    var BgRoot by mutableStateOf(Color(0xFF0C0A0D))
+    var BgSurface by mutableStateOf(Color(0xFF151117))
+    var BgCard by mutableStateOf(Color(0xFF1C1620))
     val BgInput = Color(0xFF100D12)
-    var Accent = Color(0xFF7E1E3A)
-    var AccentBright = Color(0xFFA62B4F)
-    var Secondary = Color(0xFFD9B99B)
+    var Accent by mutableStateOf(Color(0xFF7E1E3A))
+    var AccentBright by mutableStateOf(Color(0xFFA62B4F))
+    var Secondary by mutableStateOf(Color(0xFFD9B99B))
     val TextPrimary = Color(0xFFF4EEF1)
     val TextMuted = Color(0xFFB3A6AF)
     val BorderSubtle = Color.White.copy(alpha = 0.08f)
@@ -111,23 +114,28 @@ fun TrilogyTheme(
 ) {
     val preset = TrilogyThemes.byKey(presetKey)
     TrilogyColors.applyPreset(preset)
+    // Use high-contrast `secondary` as M3 `primary` so OutlinedButton, TextButton,
+    // focused TextField labels, and Checkbox accents stay crisp (>= 7:1) on Dark OLED.
+    // Explicit maroon `Button(containerColor = TrilogyColors.Accent)` keeps brand accent.
     val scheme = darkColorScheme(
-        primary = preset.accent,
-        onPrimary = TrilogyColors.TextPrimary,
-        primaryContainer = preset.accent.copy(alpha = 0.45f),
+        primary = preset.secondary,
+        onPrimary = Color(0xFF181114),
+        primaryContainer = preset.accent.copy(alpha = 0.55f),
         onPrimaryContainer = TrilogyColors.TextPrimary,
         secondary = preset.secondary,
         onSecondary = Color(0xFF181114),
-        secondaryContainer = preset.accent.copy(alpha = 0.38f),
+        secondaryContainer = preset.accent.copy(alpha = 0.42f),
         onSecondaryContainer = TrilogyColors.TextPrimary,
+        tertiary = preset.accentBright,
+        onTertiary = TrilogyColors.TextPrimary,
         background = preset.bgRoot,
         onBackground = TrilogyColors.TextPrimary,
         surface = preset.bgSurface,
         onSurface = TrilogyColors.TextPrimary,
         surfaceVariant = preset.bgCard,
         onSurfaceVariant = TrilogyColors.TextMuted,
-        outline = Color.White.copy(alpha = 0.12f),
-        outlineVariant = Color.White.copy(alpha = 0.06f),
+        outline = Color.White.copy(alpha = 0.16f),
+        outlineVariant = Color.White.copy(alpha = 0.08f),
         error = TrilogyColors.Danger,
     )
     MaterialTheme(

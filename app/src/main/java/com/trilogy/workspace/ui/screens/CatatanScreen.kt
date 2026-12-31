@@ -1,5 +1,7 @@
 package com.trilogy.workspace.ui.screens
 
+import androidx.activity.compose.BackHandler
+
 import android.app.Activity
 import android.content.Intent
 import android.speech.RecognizerIntent
@@ -187,6 +189,14 @@ fun CatatanScreen(
     var unlockedNotebookIds by remember { mutableStateOf(setOf<String>()) }
     var lastUnlockTouchMs by remember { mutableStateOf(0L) }
     var lockPromptNotebook by remember { mutableStateOf<LocalRecord?>(null) }
+
+    BackHandler(enabled = selectedPage != null || selectedNote != null || selectedNotebook != null) {
+        when {
+            selectedPage != null -> selectedPage = null
+            selectedNote != null -> selectedNote = null
+            selectedNotebook != null -> selectedNotebook = null
+        }
+    }
 
     // Auto-lock unlocked private notebooks after 5 minutes of inactivity (parity with PC _setup_auto_lock)
     androidx.compose.runtime.LaunchedEffect(unlockedNotebookIds, lastUnlockTouchMs) {

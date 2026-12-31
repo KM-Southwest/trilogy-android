@@ -2,6 +2,7 @@ package com.trilogy.workspace
 
 import android.content.Context
 import android.os.Bundle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,6 +35,10 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -86,7 +92,10 @@ import com.trilogy.workspace.cloud.SupabaseClient
 import com.trilogy.workspace.cloud.SyncForegroundService
 import com.trilogy.workspace.data.LocalRepository
 import com.trilogy.workspace.ui.screens.CatatanScreen
+import com.trilogy.workspace.ui.screens.AutomationsDialog
 import com.trilogy.workspace.ui.screens.GlobalSearchDialog
+import com.trilogy.workspace.ui.screens.SmartInsightsDialog
+import com.trilogy.workspace.ui.screens.UnifiedCalendarDialog
 import com.trilogy.workspace.ui.screens.HomeScreen
 import com.trilogy.workspace.ui.screens.KeuanganScreen
 import com.trilogy.workspace.ui.screens.PlanerScreen
@@ -408,6 +417,27 @@ fun TrilogyApp(
         }
     }
 
+    // Wave 1: Smart BackHandler (returns to Beranda before exiting app)
+    BackHandler(enabled = activeTab != AppTab.HOME) {
+        activeTab = AppTab.HOME
+    }
+
+    // Wave 1: Bottom Nav live badges (matching PC sidebar overdue / active debt indicators)
+    val navTodayIso = remember { java.time.LocalDate.now().toString() }
+    val planerOverdueBadge = remember(dataRevision) {
+        repo.list("planer", "plans").count { r ->
+            val st = r.data.optString("status", "")
+            val dt = r.data.optString("target_datetime", "").take(10)
+            st != "Done" && dt.length == 10 && dt < navTodayIso
+        }
+    }
+    val keuanganDebtBadge = remember(dataRevision) {
+        repo.list("keuangan", "debts").count { it.data.optString("status", "Aktif") == "Aktif" }
+    }
+    var showGlobalCalendar by remember { mutableStateOf(false) }
+    var showGlobalInsights by remember { mutableStateOf(false) }
+    var showGlobalAutomations by remember { mutableStateOf(false) }
+
     Scaffold(
         containerColor = TrilogyColors.BgRoot,
         floatingActionButton = {
@@ -478,11 +508,33 @@ fun TrilogyApp(
         bottomBar = {
             NavigationBar(containerColor = TrilogyColors.BgSurface) {
                 AppTab.entries.forEach { tab ->
+                    val badgeCount = when (tab) {
+                        AppTab.PLANER -> planerOverdueBadge
+                        AppTab.KEUANGAN -> keuanganDebtBadge
+                        else -> 0
+                    }
                     NavigationBarItem(
                         selected = activeTab == tab,
                         onClick = { requestTab(tab) },
-                        icon = { Icon(tab.icon, contentDescription = tab.label) },
-                        label = { Text(tab.label, fontSize = 10.sp, maxLines = 1) },
+                        icon = {
+                            if (badgeCount > 0) {
+                                BadgedBox(
+                                    badge = {
+                                        Badge(
+                                            containerColor = if (tab == AppTab.PLANER) TrilogyColors.PlanerRed else TrilogyColors.KeuanganOrange,
+                                            contentColor = Color.White,
+                                        ) {
+                                            Text(if (badgeCount > 9) "9+" else "$badgeCount", fontSize = 9.sp)
+                                        }
+                                    }
+                                ) {
+                                    Icon(tab.icon, contentDescription = tab.label)
+                                }
+                            } else {
+                                Icon(tab.icon, contentDescription = tab.label)
+                            }
+                        },
+                        label = { Text(tab.label, fontSize = 11.sp, maxLines = 1) },
                         colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = TrilogyColors.TextPrimary,
                             selectedTextColor = TrilogyColors.Secondary,
@@ -500,8 +552,9 @@ fun TrilogyApp(
                 .fillMaxSize()
                 .background(TrilogyColors.BgRoot)
                 .padding(padding)
+                .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(16.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 92.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             when (activeTab) {
@@ -716,7 +769,7 @@ fun TrilogyApp(
                         settingsInitialTab = 2 // Langsung ke tab Keamanan & Cloud (form login)
                         activeTab = AppTab.AKUN
                     }
-                ) { Text(if (!store.isSignedIn()) "Login Sekarang" else "Isi Passphrase") }
+                ) { Text(if (!store.isSignedIn()) "Login Sekarang" else "Isi Passphrase", color = TrilogyColors.TextPrimary) }
             },
             dismissButton = {
                 TextButton(onClick = { showAuthWarning = false }) { Text("Nanti") }
@@ -730,7 +783,75 @@ fun TrilogyApp(
             revision = dataRevision,
             onDismiss = { showGlobalSearch = false },
             onSelectModule = { key -> requestModuleByKey(key) },
-            onDataChanged = { dataRevision++ }
+            onDataChanged = { dataRevision++ },
+            onOpenTool = { tool ->
+                showGlobalSearch = false
+                when (tool) {
+                    "calendar" -> showGlobalCalendar = true
+                    "insights" -> showGlobalInsights = true
+                    "automations" -> showGlobalAutomations = true
+                }
+            }
+        )
+    }
+
+    if (showGlobalCalendar) {
+        UnifiedCalendarDialog(
+            plans = repo.list("planer", "plans"),
+            debts = repo.list("keuangan", "debts"),
+            goals = repo.list("keuangan", "savings_goals"),
+            pages = repo.list("catatan", "pages"),
+            txs = repo.list("keuangan", "transactions"),
+            onDismiss = { showGlobalCalendar = false },
+            onNavigateModule = { mod ->
+                showGlobalCalendar = false
+                requestModuleByKey(mod)
+            },
+        )
+    }
+    if (showGlobalInsights) {
+        val gTxs = remember(dataRevision) { repo.list("keuangan", "transactions") }
+        val gNet = remember(gTxs) {
+            var inc = 0.0
+            var exp = 0.0
+            gTxs.forEach { r ->
+                val t = r.data.optString("tx_type", r.data.optString("type", "")).lowercase()
+                val a = r.data.optDouble("amount_idr", r.data.optDouble("amount", 0.0))
+                if (t == "income" || t == "pemasukan") inc += a
+                else if (t == "expense" || t == "pengeluaran") exp += a
+            }
+            inc - exp
+        }
+        SmartInsightsDialog(
+            netBalance = gNet,
+            txs = gTxs,
+            plans = repo.list("planer", "plans"),
+            pages = repo.list("catatan", "pages"),
+            onDismiss = { showGlobalInsights = false },
+        )
+    }
+    if (showGlobalAutomations) {
+        val aTxs = remember(dataRevision) { repo.list("keuangan", "transactions") }
+        val aNet = remember(aTxs) {
+            var inc = 0.0
+            var exp = 0.0
+            aTxs.forEach { r ->
+                val t = r.data.optString("tx_type", r.data.optString("type", "")).lowercase()
+                val a = r.data.optDouble("amount_idr", r.data.optDouble("amount", 0.0))
+                if (t == "income" || t == "pemasukan") inc += a
+                else if (t == "expense" || t == "pengeluaran") exp += a
+            }
+            inc - exp
+        }
+        AutomationsDialog(
+            netBalance = aNet,
+            goals = repo.list("keuangan", "savings_goals"),
+            overdueCount = planerOverdueBadge,
+            onDismiss = { showGlobalAutomations = false },
+            onNavigateModule = { mod ->
+                showGlobalAutomations = false
+                requestModuleByKey(mod)
+            },
         )
     }
 
