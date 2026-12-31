@@ -481,38 +481,6 @@ fun HomeScreen(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun HomeStatCard(
-    title: String,
-    value: String,
-    sub: String,
-    accent: Color,
-    onClick: () -> Unit
-) {
-    Card(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.25f)),
-        shape = RoundedCornerShape(14.dp)
-    ) {
-        Column {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .background(accent)
-            )
-            Column(modifier = Modifier.padding(14.dp)) {
-                Text(title, fontSize = 11.sp, color = TrilogyColors.TextMuted)
-                Spacer(Modifier.height(3.dp))
-                Text(value, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = TrilogyColors.TextPrimary)
-                Text(sub, fontSize = 11.sp, color = TrilogyColors.TextMuted)
-            }
-        }
     
         // Daily Briefing Card (A2 Parity)
         Card(
@@ -548,6 +516,7 @@ private fun HomeStatCard(
             }
         }
     }
+
     if (showUnifiedCalendar) {
         UnifiedCalendarDialog(
             plans = plans,
@@ -583,6 +552,38 @@ private fun HomeStatCard(
         )
     }
 
+}
+
+@Composable
+private fun HomeStatCard(
+    title: String,
+    value: String,
+    sub: String,
+    accent: Color,
+    onClick: () -> Unit
+) {
+    Card(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.25f)),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Column {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .background(accent)
+            )
+            Column(modifier = Modifier.padding(14.dp)) {
+                Text(title, fontSize = 11.sp, color = TrilogyColors.TextMuted)
+                Spacer(Modifier.height(3.dp))
+                Text(value, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = TrilogyColors.TextPrimary)
+                Text(sub, fontSize = 11.sp, color = TrilogyColors.TextMuted)
+            }
+        }
+    }
 }
 
 @Preview(showBackground = true, backgroundColor = 0xFF0C0A0D)
