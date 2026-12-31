@@ -23,6 +23,11 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
         </activity>
 
         <receiver
@@ -66,6 +71,18 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_finance_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.TrilogyPlanerWidget"
+            android:exported="true"
+            android:label="Trilogy Walk the Talk">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_planer_info" />
         </receiver>
     </application>
 </manifest>

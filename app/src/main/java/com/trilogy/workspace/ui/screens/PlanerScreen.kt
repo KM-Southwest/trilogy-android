@@ -36,6 +36,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -89,6 +90,7 @@ private val LocalPlanDeleteTrigger = compositionLocalOf<(LocalRecord) -> Unit> {
 private val LocalPlanDoneTxTrigger = compositionLocalOf<(LocalRecord) -> Unit> { {} }
 private val LocalPlanLinkNoteTrigger = compositionLocalOf<(LocalRecord) -> Unit> { {} }
 private val LocalPlanSnoozeTrigger = compositionLocalOf<(LocalRecord, Int) -> Unit> { { _, _ -> } }
+private val LocalPlanAddTrigger = compositionLocalOf<() -> Unit> { {} }
 
 private val ymdRegex = Regex("^(\\d{4}-\\d{2}-\\d{2})")
 
@@ -116,6 +118,7 @@ fun PlanerScreen(
     var doneTxPlan by remember { mutableStateOf<LocalRecord?>(null) }
     var linkNotePlan by remember { mutableStateOf<LocalRecord?>(null) }
     var showPomodoro by remember { mutableStateOf(false) }
+    var showRitual by remember { mutableStateOf(false) }
     var pomoWorkMode by remember { mutableStateOf(true) }
     var pomoRunning by remember { mutableStateOf(false) }
     var pomoSec by remember { mutableIntStateOf(25 * 60) }
@@ -146,7 +149,7 @@ fun PlanerScreen(
             ).show()
         }
     }
-    val tabs = listOf("Hari Ini", "Daftar", "Kanban", "Kalender", "Target")
+    val tabs = listOf("Hari Ini", "Daftar", "Matriks", "Kanban", "Kalender", "Target")
 
     val plans = remember(revision) {
         repo.list("planer", "plans")
@@ -219,10 +222,16 @@ fun PlanerScreen(
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedButton(
+                    onClick = { showRitual = true },
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text("Ritual", fontSize = 11.sp, color = TrilogyColors.Warn)
+                }
+                OutlinedButton(
                     onClick = { showPomodoro = !showPomodoro },
                     shape = RoundedCornerShape(10.dp)
                 ) {
-                    Text(if (showPomodoro) "Tutup Fokus" else "Fokus 25m", fontSize = 11.sp, color = TrilogyColors.Secondary)
+                    Text(if (showPomodoro) "Tutup Fokus" else "Fokus", fontSize = 11.sp, color = TrilogyColors.Secondary)
                 }
                 Button(
                     onClick = { showAddForm = !showAddForm },
@@ -365,6 +374,7 @@ fun PlanerScreen(
             },
             LocalPlanDoneTxTrigger provides { rec -> doneTxPlan = rec },
             LocalPlanLinkNoteTrigger provides { rec -> linkNotePlan = rec },
+            LocalPlanAddTrigger provides { showAddForm = true },
             LocalPlanSnoozeTrigger provides { rec, daysToAdd ->
                 val next = JSONObject(rec.data.toString())
                 val newDate = LocalDate.now().plusDays(daysToAdd.toLong())
@@ -388,11 +398,41 @@ fun PlanerScreen(
                     onDataChanged("${overdueList.size} rencana overdue digeser ke hari ini.")
                 }
                 1 -> ListTab(plans, ::toggleDone, ::updateProgress)
-                2 -> KanbanTab(plans, ::updateProgress)
-                3 -> CalendarTab(plans, ::toggleDone, ::updateProgress)
-                else -> GoalsTab(goals, repo, onDataChanged)
+                2 -> EisenhowerMatrixTab(plans, ::toggleDone, ::updateProgress)
+                3 -> KanbanTab(plans, ::updateProgress)
+                4 -> CalendarTab(plans, ::toggleDone, ::updateProgress)
+                else -> GoalsTab(goals, plans, repo, onDataChanged)
             }
         }
+    }
+
+    if (showRitual) {
+        DailyRitualDialog(
+            plans = plans,
+            onDismiss = { showRitual = false },
+            onRescheduleOverdueToToday = { overdueList ->
+                val today = todayYmd()
+                overdueList.forEach { r ->
+                    val next = JSONObject(r.data.toString())
+                    val timePart = next.optString("target_datetime", "").replace("T", " ").substringAfter(" ", "").take(5)
+                    next.put("target_datetime", if (timePart.contains(":")) "$today $timePart" else "$today 09:00")
+                    repo.upsertLocalEdit("planer", "plans", r.syncId, next)
+                }
+                onDataChanged("Ritual Pagi: ${overdueList.size} overdue digeser ke hari ini.")
+                showRitual = false
+            },
+            onRolloverToTomorrow = { activeToday ->
+                val tmr = LocalDate.now().plusDays(1).format(DateTimeFormatter.ISO_LOCAL_DATE)
+                activeToday.forEach { r ->
+                    val next = JSONObject(r.data.toString())
+                    val timePart = next.optString("target_datetime", "").replace("T", " ").substringAfter(" ", "").take(5)
+                    next.put("target_datetime", if (timePart.contains(":")) "$tmr $timePart" else "$tmr 09:00")
+                    repo.upsertLocalEdit("planer", "plans", r.syncId, next)
+                }
+                onDataChanged("Ritual Malam: ${activeToday.size} rencana digeser ke besok.")
+                showRitual = false
+            }
+        )
     }
 
     editingPlan?.let { rec ->
@@ -621,17 +661,28 @@ private fun TodayTab(
         val y = extractYmd(d.optString("target_datetime", ""))
         d.optString("status", "") != "Done" && y.isNotEmpty() && y < today
     }
-    val dueToday = plans.filter {
+    val dueTodayAll = plans.filter {
         val d = it.data
         val y = extractYmd(d.optString("target_datetime", ""))
         d.optString("status", "") != "Done" && y == today
     }
+    fun isEveningPlan(rec: LocalRecord): Boolean {
+        val dt = rec.data.optString("target_datetime", "").replace("T", " ")
+        val timePart = dt.substringAfter(" ", "").take(5)
+        val hour = timePart.substringBefore(":").toIntOrNull()
+        val nameLower = rec.data.optString("name", "").lowercase()
+        val catLower = rec.data.optString("category_name", "").lowercase()
+        return (hour != null && hour >= 18) || nameLower.contains("#malam") || catLower == "malam"
+    }
+    val dueToday = dueTodayAll.filterNot(::isEveningPlan)
+    val dueEvening = dueTodayAll.filter(::isEveningPlan)
+    var showEvening by remember { mutableStateOf(true) }
     val noDate = plans.filter {
         val d = it.data
         val y = extractYmd(d.optString("target_datetime", ""))
         d.optString("status", "") != "Done" && y.isEmpty()
     }
-    val totalEstMin = dueToday.sumOf { it.data.optInt("estimated_minutes", 0).coerceAtLeast(0) }
+    val totalEstMin = dueTodayAll.sumOf { it.data.optInt("estimated_minutes", 0).coerceAtLeast(0) }
     val topFocus = (overdue + dueToday).maxByOrNull {
         when (it.data.optString("priority", "")) {
             "Tinggi" -> 3
@@ -688,6 +739,28 @@ private fun TodayTab(
         }
         PlanSection("Terlambat", overdue, TrilogyColors.Danger, onToggle, onProgress)
         PlanSection("Hari Ini ($today)", dueToday, TrilogyColors.PlanerRed, onToggle, onProgress)
+        if (dueEvening.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showEvening = !showEvening },
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        (if (showEvening) "▾ " else "▸ ") + "Nanti Malam (18:00+)",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        color = TrilogyColors.Warn
+                    )
+                    StatusCountChip(dueEvening.size, TrilogyColors.Warn)
+                }
+                if (showEvening) {
+                    dueEvening.forEach { PlanItemCard(it, onToggle, onProgress) }
+                }
+            }
+        }
         PlanSection("Tanpa Tenggat", noDate, TrilogyColors.Secondary, onToggle, onProgress)
     }
 }
@@ -930,11 +1003,20 @@ private fun CalendarTab(
 @Composable
 private fun GoalsTab(
     goals: List<LocalRecord>,
+    plans: List<LocalRecord>,
     repo: LocalRepository,
     onDataChanged: (String) -> Unit
 ) {
     var title by remember { mutableStateOf("") }
     var target by remember { mutableStateOf("") }
+    val cutoff14 = LocalDate.now().minusDays(14).format(DateTimeFormatter.ISO_LOCAL_DATE)
+    val doneLast14d = remember(plans) {
+        plans.count {
+            it.data.optString("status", "") == "Done" &&
+                extractYmd(it.data.optString("target_datetime", "")) >= cutoff14
+        }
+    }
+    val weeklyVelocity = (doneLast14d / 2.0).coerceAtLeast(0.0)
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Card(
@@ -999,13 +1081,36 @@ private fun GoalsTab(
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.size(40.dp)) {
+                                CircularProgressIndicator(
+                                    progress = { prog / 100f },
+                                    modifier = Modifier.size(40.dp),
+                                    color = if (prog >= 100) TrilogyColors.Ok else TrilogyColors.PlanerRed,
+                                    trackColor = TrilogyColors.BgCard,
+                                    strokeWidth = 4.dp
+                                )
+                                Text(
+                                    "$prog%",
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TrilogyColors.TextPrimary
+                                )
+                            }
                             Text(label, fontWeight = FontWeight.Bold, color = TrilogyColors.TextPrimary, modifier = Modifier.weight(1f))
-                            Text("$prog%", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TrilogyColors.Ok)
                         }
                         if (desc.isNotEmpty()) {
                             Text(desc, fontSize = 11.sp, color = TrilogyColors.TextMuted)
+                        }
+                        if (prog < 100 && weeklyVelocity > 0.0) {
+                            val estWeeks = ((100 - prog) / (weeklyVelocity * 10.0)).coerceAtLeast(1.0).toInt()
+                            Text(
+                                "Proyeksi selesai: ±$estWeeks minggu (velocity ${"%.1f".format(weeklyVelocity)} tugas/mgg)",
+                                fontSize = 10.sp,
+                                color = TrilogyColors.Secondary
+                            )
                         }
                         LinearProgressIndicator(
                             progress = { prog / 100f },
@@ -1047,6 +1152,24 @@ private fun GoalsTab(
 }
 
 @Composable
+private fun StatusCountChip(count: Int, accent: Color) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(accent.copy(alpha = 0.18f))
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            "$count",
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            color = accent
+        )
+    }
+}
+
+@Composable
 private fun PlanSection(
     title: String,
     items: List<LocalRecord>,
@@ -1054,6 +1177,7 @@ private fun PlanSection(
     onToggle: (LocalRecord) -> Unit,
     onProgress: (LocalRecord, Int) -> Unit
 ) {
+    val onAddPlan = LocalPlanAddTrigger.current
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1061,10 +1185,10 @@ private fun PlanSection(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(title, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = accent)
-            Text("${items.size}", fontSize = 12.sp, color = TrilogyColors.TextMuted)
+            StatusCountChip(items.size, accent)
         }
         if (items.isEmpty()) {
-            EmptyNote("Tidak ada rencana.")
+            EmptyNote("Tidak ada rencana.", actionLabel = "+ Tambah Rencana", onAction = onAddPlan)
         } else {
             items.forEach { PlanItemCard(it, onToggle, onProgress) }
         }
@@ -1092,6 +1216,9 @@ private fun PlanItemCard(
     val onDoneTxPlan = LocalPlanDoneTxTrigger.current
     val onLinkNotePlan = LocalPlanLinkNoteTrigger.current
     val linkedNoteTitle = d.optString("linked_page_title", "").takeIf { it.isNotBlank() && it != "null" }
+    val isHabit = planType.equals("Kebiasaan", ignoreCase = true) ||
+        (d.optString("recurrence", "Tidak").let { it.isNotBlank() && it != "Tidak" })
+    val streakDays = d.optInt("streak_days", if (isHabit && done) 1 else 0)
 
     Card(
         modifier = Modifier
@@ -1128,11 +1255,12 @@ private fun PlanItemCard(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
-                    val meta = if (dt.isNotEmpty()) "$planType · $dt" else planType
+                    val streakBadge = if (isHabit) " · Streak ${streakDays}h" else ""
+                    val meta = (if (dt.isNotEmpty()) "$planType · $dt" else planType) + streakBadge
                     Text(
                         meta,
                         fontSize = 11.sp,
-                        color = if (overdue) TrilogyColors.Danger else TrilogyColors.TextMuted
+                        color = if (overdue) TrilogyColors.Danger else if (isHabit) TrilogyColors.Warn else TrilogyColors.TextMuted
                     )
                 }
                 Text(
@@ -1537,13 +1665,29 @@ private fun EditPlanDialog(
 }
 
 @Composable
-private fun EmptyNote(text: String) {
+private fun EmptyNote(
+    text: String,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null
+) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
+        border = BorderStroke(1.dp, TrilogyColors.BorderSubtle),
         shape = RoundedCornerShape(12.dp)
     ) {
-        Text(text, modifier = Modifier.padding(14.dp), fontSize = 12.sp, color = TrilogyColors.TextMuted)
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(text, fontSize = 12.sp, color = TrilogyColors.TextMuted, modifier = Modifier.weight(1f))
+            if (actionLabel != null && onAction != null) {
+                TextButton(onClick = onAction) {
+                    Text(actionLabel, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TrilogyColors.PlanerRed)
+                }
+            }
+        }
     }
 }
 
@@ -1553,6 +1697,118 @@ private fun PlanerEmptyNotePreview() {
     TrilogyTheme {
         EmptyNote("Tidak ada rencana aktif untuk hari ini.")
     }
+}
+
+@Composable
+private fun EisenhowerMatrixTab(
+    plans: List<LocalRecord>,
+    onToggle: (LocalRecord) -> Unit,
+    onProgress: (LocalRecord, Int) -> Unit
+) {
+    val today = todayYmd()
+    val tomorrow = LocalDate.now().plusDays(1).format(DateTimeFormatter.ISO_LOCAL_DATE)
+    val active = plans.filter { it.data.optString("status", "") != "Done" }
+    fun isImportant(r: LocalRecord) = r.data.optString("priority", "") == "Tinggi"
+    fun isUrgent(r: LocalRecord): Boolean {
+        val y = extractYmd(r.data.optString("target_datetime", ""))
+        return y.isNotEmpty() && y <= tomorrow
+    }
+    val q1 = active.filter { isImportant(it) && isUrgent(it) }
+    val q2 = active.filter { isImportant(it) && !isUrgent(it) }
+    val q3 = active.filter { !isImportant(it) && isUrgent(it) }
+    val q4 = active.filter { !isImportant(it) && !isUrgent(it) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Eisenhower Matrix (Aktif • Hari ini $today)", fontSize = 12.sp, color = TrilogyColors.TextMuted)
+        PlanSection("Q1 • Kerjakan Sekarang (Penting & Mendesak)", q1, TrilogyColors.Danger, onToggle, onProgress)
+        PlanSection("Q2 • Jadwalkan (Penting, Belum Mendesak)", q2, TrilogyColors.Ok, onToggle, onProgress)
+        PlanSection("Q3 • Ringan / Cepat (Mendesak, Biasa)", q3, TrilogyColors.Warn, onToggle, onProgress)
+        PlanSection("Q4 • Tinjau / Hapus (Tidak Mendesak)", q4, TrilogyColors.Secondary, onToggle, onProgress)
+    }
+}
+
+@Composable
+private fun DailyRitualDialog(
+    plans: List<LocalRecord>,
+    onDismiss: () -> Unit,
+    onRescheduleOverdueToToday: (List<LocalRecord>) -> Unit,
+    onRolloverToTomorrow: (List<LocalRecord>) -> Unit
+) {
+    val today = todayYmd()
+    val overdue = plans.filter {
+        val y = extractYmd(it.data.optString("target_datetime", ""))
+        it.data.optString("status", "") != "Done" && y.isNotEmpty() && y < today
+    }
+    val activeToday = plans.filter {
+        val y = extractYmd(it.data.optString("target_datetime", ""))
+        it.data.optString("status", "") != "Done" && y == today
+    }
+    val doneToday = plans.count {
+        val y = extractYmd(it.data.optString("target_datetime", ""))
+        it.data.optString("status", "") == "Done" && y == today
+    }
+    var mode by remember { mutableIntStateOf(if (java.time.LocalTime.now().hour < 16) 0 else 1) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = TrilogyColors.BgSurface,
+        title = {
+            Text(
+                if (mode == 0) "Ritual Pagi" else "Ritual Malam (Shutdown)",
+                color = TrilogyColors.TextPrimary,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = mode == 0, onClick = { mode = 0 }, label = { Text("Pagi", fontSize = 11.sp) })
+                    FilterChip(selected = mode == 1, onClick = { mode = 1 }, label = { Text("Malam", fontSize = 11.sp) })
+                }
+                if (mode == 0) {
+                    Text(
+                        "• Overdue: ${overdue.size} tugas\n• Jadwal hari ini: ${activeToday.size} tugas\n• Sudah selesai: $doneToday tugas",
+                        fontSize = 12.sp,
+                        color = TrilogyColors.TextPrimary
+                    )
+                    Text(
+                        "Saran: rapikan tugas overdue ke hari ini agar fokus satu layar.",
+                        fontSize = 11.sp,
+                        color = TrilogyColors.TextMuted
+                    )
+                } else {
+                    Text(
+                        "• Selesai hari ini: $doneToday tugas\n• Belum rampung: ${activeToday.size} tugas",
+                        fontSize = 12.sp,
+                        color = TrilogyColors.TextPrimary
+                    )
+                    Text(
+                        "Tutup hari dengan tenang: geser sisa tugas hari ini ke besok pagi (09:00).",
+                        fontSize = 11.sp,
+                        color = TrilogyColors.TextMuted
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            if (mode == 0 && overdue.isNotEmpty()) {
+                Button(
+                    onClick = { onRescheduleOverdueToToday(overdue) },
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.PlanerRed)
+                ) { Text("Geser Overdue ke Hari Ini") }
+            } else if (mode == 1 && activeToday.isNotEmpty()) {
+                Button(
+                    onClick = { onRolloverToTomorrow(activeToday) },
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Warn)
+                ) { Text("Geser Sisa ke Besok") }
+            } else {
+                TextButton(onClick = onDismiss) { Text("Selesai") }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Tutup") }
+        }
+    )
 }
 
 @Preview(showBackground = true, backgroundColor = 0xFF0C0A0D)
