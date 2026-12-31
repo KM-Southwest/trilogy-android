@@ -58,6 +58,7 @@ import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.RestoreFromTrash
@@ -65,6 +66,7 @@ import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.UnfoldLess
 import androidx.compose.material.icons.filled.UnfoldMore
+import androidx.compose.material.icons.filled.ViewKanban
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -72,6 +74,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -185,13 +189,20 @@ fun CatatanScreen(
     var lockError by remember { mutableStateOf("") }
     var searchQuery by remember { mutableStateOf("") }
     var showNewDialog by remember { mutableStateOf(false) }
+    var showQuickCapture by remember { mutableStateOf(false) }
     var showGraph by remember { mutableStateOf(false) }
     var showTrash by remember { mutableStateOf(false) }
     var showReader by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<Pair<String, LocalRecord>?>(null) } // table to record
     var lockConfigNotebook by remember { mutableStateOf<LocalRecord?>(null) }
     var selectedTag by remember { mutableStateOf("Semua") }
+    var selectedStatusFilter by remember { mutableStateOf("Semua") }
+    var pageSortMode by remember { mutableStateOf("Terbaru") }
+    var gridViewMode by remember { mutableStateOf(false) }
+    var movePageTarget by remember { mutableStateOf<LocalRecord?>(null) }
     var headerCollapsed by remember { mutableStateOf(false) }
+    var editorHasUnsaved by remember { mutableStateOf(false) }
+    var showUnsavedConfirm by remember { mutableStateOf(false) }
 
     // Keep selected items synced after dataRevision changes
     val currentPage = selectedPage?.let { sp -> pages.firstOrNull { it.syncId == sp.syncId } ?: sp }
@@ -239,7 +250,14 @@ fun CatatanScreen(
                     IconButton(
                         onClick = {
                             when {
-                                currentPage != null -> { headerCollapsed = false; selectedPage = null }
+                                currentPage != null -> {
+                                    if (editorHasUnsaved) {
+                                        showUnsavedConfirm = true
+                                    } else {
+                                        headerCollapsed = false
+                                        selectedPage = null
+                                    }
+                                }
                                 currentNote != null -> selectedNote = null
                                 else -> selectedNotebook = null
                             }
@@ -451,7 +469,26 @@ fun CatatanScreen(
                             .put("tx_date", LocalDate.now().toString())
                         repo.upsertLocalEdit("keuangan", "transactions", txSid, txData)
                         onDataChanged("Pengeluaran Rp ${amount.toLong()} dikirim ke Keuangan!")
-                    }
+                    },
+                    onDirtyStateChanged = { dirty -> editorHasUnsaved = dirty },
+                    onStatusChanged = { newStatus ->
+                        val next = JSONObject(currentPage.data.toString()).put("status", newStatus)
+                        repo.upsertLocalEdit("catatan", "pages", currentPage.syncId, next)
+                        onDataChanged("Status halaman: $newStatus.")
+                    },
+                    onDuplicatePage = { curTitle, curBody ->
+                        val sid = "page-${UUID.randomUUID().toString().take(12)}"
+                        val now = Instant.now().toString()
+                        val clone = JSONObject(currentPage.data.toString())
+                            .put("uid", sid)
+                            .put("title", "$curTitle (Salinan)")
+                            .put("content", curBody)
+                            .put("content_text", curBody)
+                            .put("updated_at", now)
+                        repo.upsertLocalEdit("catatan", "pages", sid, clone)
+                        onDataChanged("Halaman diduplikasi!")
+                    },
+                    onRequestMovePage = { movePageTarget = currentPage }
                 )
             }
 
@@ -475,7 +512,11 @@ fun CatatanScreen(
                     CatatanEmptyCard("Tidak ada halaman yang cocok dengan \"$searchQuery\".")
                 } else {
                     matchedPages.forEach { p ->
-                        PageListCard(p) { selectedPage = p }
+                        PageListCard(
+                            rec = p,
+                            highlightQuery = searchQuery.trim(),
+                            matchedInBlock = p.syncId in matchedBlockPageUids
+                        ) { selectedPage = p }
                     }
                 }
             }
@@ -501,12 +542,62 @@ fun CatatanScreen(
                         }
                     }
                 }
-                val notePages = if (selectedTag == "Semua") notePagesAll else notePagesAll.filter { p ->
+                // Sort, Status filter & List/Grid toggle
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    listOf("Terbaru", "A–Z", "Status").forEach { sm ->
+                        FilterChip(
+                            selected = pageSortMode == sm,
+                            onClick = { pageSortMode = sm },
+                            label = { Text(sm, fontSize = 10.sp) }
+                        )
+                    }
+                    FilterChip(
+                        selected = gridViewMode,
+                        onClick = { gridViewMode = !gridViewMode },
+                        label = { Text(if (gridViewMode) "Grid" else "List", fontSize = 10.sp) }
+                    )
+                }
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf("Semua", "Draft", "Selesai", "Arsip").forEach { st ->
+                        FilterChip(
+                            selected = selectedStatusFilter == st,
+                            onClick = { selectedStatusFilter = st },
+                            label = { Text(st, fontSize = 10.sp) }
+                        )
+                    }
+                }
+                val filteredByTag = if (selectedTag == "Semua") notePagesAll else notePagesAll.filter { p ->
                     val raw = (p.data.optString("title", "") + " " + p.data.optString("content_text", p.data.optString("content", ""))).lowercase()
                     raw.contains(selectedTag)
                 }
+                val filteredByStatus = if (selectedStatusFilter == "Semua") filteredByTag else filteredByTag.filter { p ->
+                    p.data.optString("status", "Draft").ifBlank { "Draft" }.equals(selectedStatusFilter, true)
+                }
+                val notePages = when (pageSortMode) {
+                    "A–Z" -> filteredByStatus.sortedBy { it.data.optString("title", "").lowercase() }
+                    "Status" -> filteredByStatus.sortedBy { it.data.optString("status", "Draft") }
+                    else -> filteredByStatus.sortedByDescending { it.updatedAt }
+                }
                 if (notePages.isEmpty()) {
-                    CatatanEmptyCard("Belum ada halaman di kelompok ini. Ketuk '+ Halaman' untuk membuat.")
+                    CatatanEmptyCard("Belum ada halaman yang cocok di kelompok ini.")
+                } else if (gridViewMode) {
+                    notePages.chunked(2).forEach { pair ->
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            pair.forEach { p ->
+                                Box(modifier = Modifier.weight(1f)) {
+                                    PageListCard(p) { selectedPage = p }
+                                }
+                            }
+                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
                 } else {
                     notePages.forEach { p ->
                         PageListCard(p) { selectedPage = p }
@@ -570,6 +661,18 @@ fun CatatanScreen(
             }
 
             else -> {
+                // Quick Capture Inbox button (< 3 detik capture)
+                Button(
+                    onClick = { showQuickCapture = true },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Catatan Cepat → Inbox", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                }
+
                 // Pinned & Recent Pages quick strip
                 val visibleUnlockedPages = pages.filter {
                     !isTruthy(it.data.opt("notebook_is_locked")) || unlockedNotebookIds.contains(it.data.optString("notebook_uid", ""))
@@ -598,6 +701,29 @@ fun CatatanScreen(
                                         fontSize = 10.sp
                                     )
                                 }
+                            )
+                        }
+                    }
+                }
+
+                // Global #tag filter strip lintas seluruh notebook
+                val globalTags = remember(visibleUnlockedPages) {
+                    val tagRegex = Regex("#[A-Za-z0-9_]+")
+                    visibleUnlockedPages.flatMap { p ->
+                        val raw = p.data.optString("title", "") + " " + p.data.optString("content_text", p.data.optString("content", ""))
+                        tagRegex.findAll(raw).map { it.value.lowercase() }.toList()
+                    }.distinct().sorted().take(12)
+                }
+                if (globalTags.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        globalTags.forEach { tg ->
+                            FilterChip(
+                                selected = false,
+                                onClick = { searchQuery = tg },
+                                label = { Text(tg, fontSize = 10.sp, color = TrilogyColors.CatatanYellow) }
                             )
                         }
                     }
@@ -656,6 +782,21 @@ fun CatatanScreen(
                                     Text("Sync", fontSize = 10.sp, color = TrilogyColors.Warn, fontWeight = FontWeight.Bold)
                                 }
                                 if (!locked || isUnlocked) {
+                                    val ctxNb = LocalContext.current
+                                    IconButton(
+                                        onClick = {
+                                            val nbNotesForExp = notes.filter { it.data.optString("notebook_uid", "") == nb.syncId }
+                                            val nbPagesForExp = pages.filter { it.data.optString("notebook_uid", "") == nb.syncId }
+                                            val nbPageIds = nbPagesForExp.map { it.syncId }.toSet()
+                                            val nbBlocksForExp = blocks.filter { it.data.optString("page_uid", "") in nbPageIds }
+                                            CatatanExportHelper.exportNotebookBundle(ctxNb, nb, nbNotesForExp, nbPagesForExp, nbBlocksForExp)
+                                                .onSuccess { Toast.makeText(ctxNb, "Backup JSON: $it", Toast.LENGTH_LONG).show() }
+                                                .onFailure { Toast.makeText(ctxNb, "Gagal ekspor: ${it.message}", Toast.LENGTH_SHORT).show() }
+                                        },
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Icon(Icons.Filled.Save, contentDescription = "Ekspor notebook JSON", tint = TrilogyColors.Ok, modifier = Modifier.size(16.dp))
+                                    }
                                     IconButton(onClick = { lockConfigNotebook = nb }, modifier = Modifier.size(30.dp)) {
                                         Icon(Icons.Filled.Lock, contentDescription = "Atur kunci notebook", tint = if (locked) TrilogyColors.Warn else TrilogyColors.TextMuted, modifier = Modifier.size(16.dp))
                                     }
@@ -932,6 +1073,151 @@ fun CatatanScreen(
         )
     }
 
+    // Quick Capture Inbox dialog
+    if (showQuickCapture) {
+        var qcTitle by remember { mutableStateOf("") }
+        var qcBody by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showQuickCapture = false },
+            containerColor = TrilogyColors.BgSurface,
+            title = { Text("Catatan Cepat → Inbox", color = TrilogyColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = qcTitle,
+                        onValueChange = { qcTitle = it },
+                        label = { Text("Judul (opsional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = qcBody,
+                        onValueChange = { qcBody = it },
+                        label = { Text("Tulis ide cepat di sini…") },
+                        modifier = Modifier.fillMaxWidth().height(120.dp)
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = qcTitle.isNotBlank() || qcBody.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent),
+                    onClick = {
+                        val now = Instant.now().toString()
+                        val inboxNb = notebooks.firstOrNull {
+                            it.data.optString("title", it.data.optString("name", "")).equals("Inbox", true)
+                        } ?: run {
+                            val nbId = "nb-inbox"
+                            val nbObj = JSONObject()
+                                .put("uid", nbId)
+                                .put("title", "Inbox")
+                                .put("name", "Inbox")
+                                .put("is_locked", 0)
+                                .put("updated_at", now)
+                            repo.upsertLocalEdit("catatan", "notebooks", nbId, nbObj)
+                            LocalRecord("catatan", "notebooks", nbId, nbObj, now, true)
+                        }
+                        val inboxNote = notes.firstOrNull {
+                            it.data.optString("notebook_uid", "") == inboxNb.syncId &&
+                                it.data.optString("title", "").equals("Quick Notes", true)
+                        } ?: run {
+                            val nId = "note-inbox-quick"
+                            val nObj = JSONObject()
+                                .put("uid", nId)
+                                .put("title", "Quick Notes")
+                                .put("notebook_uid", inboxNb.syncId)
+                                .put("updated_at", now)
+                            repo.upsertLocalEdit("catatan", "notes", nId, nObj)
+                            LocalRecord("catatan", "notes", nId, nObj, now, true)
+                        }
+                        val pTitle = qcTitle.trim().ifEmpty {
+                            qcBody.trim().lineSequence().firstOrNull()?.take(36)?.ifBlank { "Catatan ${LocalDate.now()}" } ?: "Catatan Cepat"
+                        }
+                        val pId = "page-${UUID.randomUUID().toString().take(12)}"
+                        val pObj = JSONObject()
+                            .put("uid", pId)
+                            .put("title", pTitle)
+                            .put("content", qcBody.trim())
+                            .put("content_text", qcBody.trim())
+                            .put("note_uid", inboxNote.syncId)
+                            .put("notebook_uid", inboxNb.syncId)
+                            .put("updated_at", now)
+                        repo.upsertLocalEdit("catatan", "pages", pId, pObj)
+                        showQuickCapture = false
+                        onDataChanged("Catatan cepat disimpan ke Inbox!")
+                    }
+                ) { Text("Simpan") }
+            },
+            dismissButton = { TextButton(onClick = { showQuickCapture = false }) { Text("Batal") } }
+        )
+    }
+
+    // Move Page to another Note / Notebook dialog
+    movePageTarget?.let { pg ->
+        AlertDialog(
+            onDismissRequest = { movePageTarget = null },
+            containerColor = TrilogyColors.BgSurface,
+            title = { Text("Pindahkan Halaman ke Grup", color = TrilogyColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (notes.isEmpty()) {
+                        Text("Belum ada grup tujuan.", fontSize = 12.sp, color = TrilogyColors.TextMuted)
+                    } else {
+                        notes.take(12).forEach { targetNote ->
+                            val parentNb = notebooks.firstOrNull { it.syncId == targetNote.data.optString("notebook_uid", "") }
+                            val label = listOfNotNull(
+                                parentNb?.data?.optString("title", parentNb.data.optString("name", ""))?.takeIf { it.isNotBlank() },
+                                targetNote.data.optString("title", targetNote.data.optString("name", "Grup"))
+                            ).joinToString(" › ")
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(TrilogyColors.BgCard)
+                                    .clickable {
+                                        val next = JSONObject(pg.data.toString())
+                                            .put("note_uid", targetNote.syncId)
+                                            .put("notebook_uid", targetNote.data.optString("notebook_uid", ""))
+                                        repo.upsertLocalEdit("catatan", "pages", pg.syncId, next)
+                                        movePageTarget = null
+                                        selectedPage = null
+                                        onDataChanged("Halaman dipindahkan ke '$label'.")
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                            ) {
+                                Text(label, fontSize = 12.sp, color = TrilogyColors.TextPrimary)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { movePageTarget = null }) { Text("Batal") } }
+        )
+    }
+
+    if (showUnsavedConfirm) {
+        AlertDialog(
+            onDismissRequest = { showUnsavedConfirm = false },
+            containerColor = TrilogyColors.BgSurface,
+            title = { Text("Perubahan Belum Disimpan", color = TrilogyColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp) },
+            text = { Text("Keluar sekarang akan membuang perubahan yang belum disimpan pada halaman ini.", fontSize = 12.sp, color = TrilogyColors.TextMuted) },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Danger),
+                    onClick = {
+                        showUnsavedConfirm = false
+                        editorHasUnsaved = false
+                        headerCollapsed = false
+                        selectedPage = null
+                    }
+                ) { Text("Buang & Keluar") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUnsavedConfirm = false }) { Text("Tetap Edit") }
+            }
+        )
+    }
+
     // Dialog to create Notebook / Note group / Page (with Templates)
     if (showNewDialog) {
         var newName by remember { mutableStateOf("") }
@@ -1033,12 +1319,40 @@ fun CatatanScreen(
 }
 
 @Composable
-private fun PageListCard(rec: LocalRecord, onClick: () -> Unit) {
+private fun PageListCard(
+    rec: LocalRecord,
+    highlightQuery: String = "",
+    matchedInBlock: Boolean = false,
+    onClick: () -> Unit
+) {
     val title = rec.data.optString("title", "(Tanpa judul)")
+    val statusLabel = rec.data.optString("status", "").takeIf { it.isNotBlank() && it != "null" }
     val preview = stripHtml(rec.data.optString("content_text", rec.data.optString("content", "")))
         .lineSequence()
         .firstOrNull { it.isNotBlank() }
         ?: "Kosong"
+    fun highlightText(text: String) = buildAnnotatedString {
+        val q = highlightQuery.trim()
+        if (q.isEmpty()) {
+            append(text)
+            return@buildAnnotatedString
+        }
+        val lower = text.lowercase()
+        val ql = q.lowercase()
+        var start = 0
+        while (start < text.length) {
+            val hit = lower.indexOf(ql, start)
+            if (hit < 0) {
+                append(text.substring(start))
+                break
+            }
+            if (hit > start) append(text.substring(start, hit))
+            withStyle(SpanStyle(background = TrilogyColors.CatatanYellow.copy(alpha = 0.45f), color = TrilogyColors.BgRoot, fontWeight = FontWeight.Bold)) {
+                append(text.substring(hit, hit + q.length))
+            }
+            start = hit + q.length
+        }
+    }
     Card(
         modifier = Modifier.fillMaxWidth().clickable { onClick() },
         colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
@@ -1049,11 +1363,28 @@ private fun PageListCard(rec: LocalRecord, onClick: () -> Unit) {
             Icon(Icons.Filled.Description, contentDescription = null, tint = TrilogyColors.CatatanYellow)
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(title, fontWeight = FontWeight.Bold, color = TrilogyColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(preview, fontSize = 11.sp, color = TrilogyColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(highlightText(title), fontWeight = FontWeight.Bold, color = TrilogyColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(highlightText(preview), fontSize = 11.sp, color = TrilogyColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            if (rec.isDirty) {
-                Text("Sync", fontSize = 10.sp, color = TrilogyColors.Warn, fontWeight = FontWeight.Bold)
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (matchedInBlock) {
+                    Text("[Blok]", fontSize = 9.sp, color = TrilogyColors.CatatanYellow, fontWeight = FontWeight.Bold)
+                }
+                if (statusLabel != null) {
+                    Text(
+                        statusLabel,
+                        fontSize = 9.sp,
+                        color = when (statusLabel) {
+                            "Selesai" -> TrilogyColors.Ok
+                            "Arsip" -> TrilogyColors.TextMuted
+                            else -> TrilogyColors.Secondary
+                        },
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                if (rec.isDirty) {
+                    Text("Sync", fontSize = 10.sp, color = TrilogyColors.Warn, fontWeight = FontWeight.Bold)
+                }
             }
         }
     }
@@ -1075,10 +1406,23 @@ private fun PageEditorView(
     onDeletePage: () -> Unit,
     onSaveOtherPage: (LocalRecord, String) -> Unit,
     onSendTableToKeuangan: (String, Double) -> Unit,
+    onDirtyStateChanged: (Boolean) -> Unit,
+    onStatusChanged: (String) -> Unit,
+    onDuplicatePage: (String, String) -> Unit,
+    onRequestMovePage: () -> Unit,
 ) {
-    var title by remember(page.syncId) { mutableStateOf(page.data.optString("title", "")) }
-    var body by remember(page.syncId) {
-        mutableStateOf(stripHtml(page.data.optString("content_text", page.data.optString("content", ""))))
+    val initialTitle = remember(page.syncId, page.updatedAt) { page.data.optString("title", "") }
+    val initialBody = remember(page.syncId, page.updatedAt) {
+        stripHtml(page.data.optString("content_text", page.data.optString("content", "")))
+    }
+    var title by remember(page.syncId) { mutableStateOf(initialTitle) }
+    var body by remember(page.syncId) { mutableStateOf(initialBody) }
+    var pageStatus by remember(page.syncId) {
+        mutableStateOf(page.data.optString("status", "Draft").ifBlank { "Draft" })
+    }
+    val hasUnsaved = title != initialTitle || body != initialBody
+    androidx.compose.runtime.LaunchedEffect(hasUnsaved) {
+        onDirtyStateChanged(hasUnsaved)
     }
     val undoStack = remember(page.syncId) { mutableStateListOf<String>() }
     val redoStack = remember(page.syncId) { mutableStateListOf<String>() }
@@ -1096,7 +1440,9 @@ private fun PageEditorView(
     var editingTableBlock by remember { mutableStateOf<LocalRecord?>(null) }
     var editingInkBlock by remember { mutableStateOf<LocalRecord?>(null) }
     var chartTableJson by remember { mutableStateOf<String?>(null) }
+    var kanbanTableJson by remember { mutableStateOf<String?>(null) }
     var showHistory by remember { mutableStateOf(false) }
+    var showMoreMenu by remember { mutableStateOf(false) }
     var newBlockDialogType by remember { mutableStateOf<String?>(null) } // "callout" or "code"
     var collapsedBlockIds by remember { mutableStateOf(setOf<String>()) }
     var readMode by remember { mutableStateOf(false) }
@@ -1108,6 +1454,26 @@ private fun PageEditorView(
     var editorColor by remember { mutableStateOf(TrilogyColors.TextPrimary) }
     val isPinned = isTruthy(page.data.opt("is_pinned"))
     val showSlashMenu = !readMode && (body == "/" || body.endsWith("\n/"))
+    val wikiLinkQuery = remember(body, readMode) {
+        if (readMode) null
+        else {
+            val idx = body.lastIndexOf("[[")
+            if (idx >= 0) {
+                val tail = body.substring(idx + 2)
+                if ("]]".let { !tail.contains(it) } && !tail.contains("\n")) tail else null
+            } else null
+        }
+    }
+    val wikiSuggestions = remember(wikiLinkQuery, otherPages) {
+        if (wikiLinkQuery == null) emptyList()
+        else {
+            val q = wikiLinkQuery.trim().lowercase()
+            otherPages.filter {
+                val t = it.data.optString("title", "")
+                t.isNotBlank() && (q.isEmpty() || t.lowercase().contains(q))
+            }.take(6)
+        }
+    }
     val ctx = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val voiceLauncher = rememberLauncherForActivityResult(
@@ -1131,74 +1497,99 @@ private fun PageEditorView(
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                FilterChip(
-                    selected = readMode,
-                    onClick = { readMode = !readMode },
-                    label = { Text(if (readMode) "Mode Baca" else "Mode Edit", fontSize = 11.sp) }
-                )
-                FilterChip(
-                    selected = wysiwyg && !readMode,
-                    onClick = { wysiwyg = !wysiwyg; readMode = false },
-                    label = { Text(if (wysiwyg) "WYSIWYG" else "Raw", fontSize = 11.sp) }
-                )
-                FilterChip(
-                    selected = splitView,
-                    onClick = { splitView = !splitView },
-                    label = { Text("Split View", fontSize = 11.sp) }
-                )
-                OutlinedButton(onClick = { showTable = true }) {
-                    Icon(Icons.Filled.GridOn, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Tabel", fontSize = 11.sp)
-                }
-                OutlinedButton(onClick = { showInk = true }) {
-                    Icon(Icons.Filled.Brush, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Ink Canvas", fontSize = 11.sp)
-                }
-                OutlinedButton(onClick = { showPdf = true }) {
-                    Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("PDF Annotator", fontSize = 11.sp)
-                }
-                OutlinedButton(onClick = onOpenReader) {
-                    Icon(Icons.Filled.AutoStories, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Slideshow", fontSize = 11.sp)
-                }
-                OutlinedButton(onClick = onTogglePin) {
-                    Icon(Icons.Filled.PushPin, contentDescription = null, tint = if (isPinned) TrilogyColors.CatatanYellow else TrilogyColors.TextMuted, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(if (isPinned) "Disematkan" else "Sematkan", fontSize = 11.sp)
-                }
-                OutlinedButton(onClick = { onSendChecklistToPlanner(title.trim().ifEmpty { "Halaman" }, body) }) {
-                    Icon(Icons.Filled.CheckBox, contentDescription = null, tint = TrilogyColors.Ok, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("☐→Task", fontSize = 11.sp)
-                }
-                OutlinedButton(onClick = {
-                    try {
-                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "id-ID")
-                            putExtra(RecognizerIntent.EXTRA_PROMPT, "Bicara untuk menambahkan catatan…")
-                        }
-                        voiceLauncher.launch(intent)
-                    } catch (_: Exception) {
-                        Toast.makeText(ctx, "Layanan dikte suara tidak tersedia di perangkat ini.", Toast.LENGTH_SHORT).show()
+                Row(
+                    modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterChip(
+                        selected = readMode,
+                        onClick = { readMode = !readMode },
+                        label = { Text(if (readMode) "Baca" else "Edit", fontSize = 11.sp) }
+                    )
+                    FilterChip(
+                        selected = wysiwyg && !readMode,
+                        onClick = { wysiwyg = !wysiwyg; readMode = false },
+                        label = { Text(if (wysiwyg) "WYSIWYG" else "Raw", fontSize = 11.sp) }
+                    )
+                    OutlinedButton(onClick = { showTable = true }) {
+                        Icon(Icons.Filled.GridOn, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(3.dp))
+                        Text("Tabel", fontSize = 10.sp)
                     }
-                }) {
-                    Icon(Icons.Filled.Mic, contentDescription = null, tint = TrilogyColors.CatatanYellow, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Dikte", fontSize = 11.sp)
+                    OutlinedButton(onClick = { showInk = true }) {
+                        Icon(Icons.Filled.Brush, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(3.dp))
+                        Text("Ink", fontSize = 10.sp)
+                    }
+                    OutlinedButton(onClick = { showPdf = true }) {
+                        Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(3.dp))
+                        Text("PDF", fontSize = 10.sp)
+                    }
                 }
-                OutlinedButton(onClick = { showHistory = true }) {
-                    Icon(Icons.Filled.History, contentDescription = null, tint = TrilogyColors.Secondary, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Riwayat", fontSize = 11.sp)
+                Box {
+                    IconButton(onClick = { showMoreMenu = true }, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Filled.MoreVert, contentDescription = "Aksi Lainnya", tint = TrilogyColors.Secondary)
+                    }
+                    DropdownMenu(
+                        expanded = showMoreMenu,
+                        onDismissRequest = { showMoreMenu = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(if (splitView) "Tutup Split View" else "Split View") },
+                            onClick = { splitView = !splitView; showMoreMenu = false }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Slideshow / Mode Baca Penuh") },
+                            leadingIcon = { Icon(Icons.Filled.AutoStories, contentDescription = null) },
+                            onClick = { onOpenReader(); showMoreMenu = false }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(if (isPinned) "Lepas Sematkan" else "Sematkan Halaman") },
+                            leadingIcon = { Icon(Icons.Filled.PushPin, contentDescription = null) },
+                            onClick = { onTogglePin(); showMoreMenu = false }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Kirim ☐ ke Planner") },
+                            leadingIcon = { Icon(Icons.Filled.CheckBox, contentDescription = null) },
+                            onClick = { onSendChecklistToPlanner(title.trim().ifEmpty { "Halaman" }, body); showMoreMenu = false }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Dikte Suara") },
+                            leadingIcon = { Icon(Icons.Filled.Mic, contentDescription = null) },
+                            onClick = {
+                                showMoreMenu = false
+                                try {
+                                    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "id-ID")
+                                        putExtra(RecognizerIntent.EXTRA_PROMPT, "Bicara untuk menambahkan catatan…")
+                                    }
+                                    voiceLauncher.launch(intent)
+                                } catch (_: Exception) {
+                                    Toast.makeText(ctx, "Layanan dikte suara tidak tersedia di perangkat ini.", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Riwayat Versi") },
+                            leadingIcon = { Icon(Icons.Filled.History, contentDescription = null) },
+                            onClick = { showHistory = true; showMoreMenu = false }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Duplikat Halaman") },
+                            onClick = { onDuplicatePage(title.trim().ifEmpty { "Halaman" }, body); showMoreMenu = false }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Pindahkan ke Grup Lain…") },
+                            onClick = { onRequestMovePage(); showMoreMenu = false }
+                        )
+                    }
                 }
             }
             OutlinedTextField(
@@ -1273,6 +1664,33 @@ private fun PageEditorView(
                         onClick = { updateBody(body + snip) },
                         label = { Text(label, fontSize = 11.sp) }
                     )
+                }
+            }
+            if (wikiSuggestions.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(TrilogyColors.BgCard)
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("[[Tautan:", fontSize = 10.sp, color = TrilogyColors.Secondary)
+                    wikiSuggestions.forEach { pg ->
+                        val pTitle = pg.data.optString("title", "Halaman")
+                        FilterChip(
+                            selected = false,
+                            onClick = {
+                                val idx = body.lastIndexOf("[[")
+                                if (idx >= 0) {
+                                    updateBody(body.substring(0, idx) + "[[$pTitle]]")
+                                }
+                            },
+                            label = { Text(pTitle.take(18), fontSize = 10.sp, color = TrilogyColors.CatatanYellow) }
+                        )
+                    }
                 }
             }
             if (showSlashMenu) {
@@ -1408,11 +1826,39 @@ private fun PageEditorView(
                 }
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "${body.length} kar · ${body.trim().split(Regex("\\s+")).count { it.isNotEmpty() }} kata",
-                    fontSize = 11.sp,
-                    color = TrilogyColors.TextMuted
-                )
+                Column {
+                    val wordCount = body.trim().split(Regex("\\s+")).count { it.isNotEmpty() }
+                    val readMin = ((wordCount + 199) / 200).coerceAtLeast(1)
+                    Text(
+                        "${body.length} kar · $wordCount kata · ~$readMin mnt baca",
+                        fontSize = 10.sp,
+                        color = TrilogyColors.TextMuted
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (hasUnsaved) {
+                            Text("● Belum disimpan", fontSize = 10.sp, color = TrilogyColors.Warn, fontWeight = FontWeight.Bold)
+                        }
+                        Text(
+                            "Status: $pageStatus ↻",
+                            fontSize = 10.sp,
+                            color = when (pageStatus) {
+                                "Selesai" -> TrilogyColors.Ok
+                                "Arsip" -> TrilogyColors.TextMuted
+                                else -> TrilogyColors.Secondary
+                            },
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clickable {
+                                val nextSt = when (pageStatus) {
+                                    "Draft" -> "Selesai"
+                                    "Selesai" -> "Arsip"
+                                    else -> "Draft"
+                                }
+                                pageStatus = nextSt
+                                onStatusChanged(nextSt)
+                            }
+                        )
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedButton(onClick = onDeletePage) {
                         Icon(Icons.Filled.Delete, contentDescription = "Hapus halaman", tint = TrilogyColors.Danger, modifier = Modifier.size(16.dp))
@@ -1496,6 +1942,16 @@ private fun PageEditorView(
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     TextButton(onClick = { chartTableJson = rawContent }) {
                                         Text("Lihat Grafik", fontSize = 10.sp, color = TrilogyColors.Ok)
+                                    }
+                                    TextButton(onClick = { kanbanTableJson = rawContent }) {
+                                        Text("Kanban", fontSize = 10.sp, color = TrilogyColors.CatatanYellow)
+                                    }
+                                    TextButton(onClick = {
+                                        CatatanExportHelper.exportTableCsv(ctx, title, rawContent)
+                                            .onSuccess { Toast.makeText(ctx, "CSV tersimpan: $it", Toast.LENGTH_LONG).show() }
+                                            .onFailure { Toast.makeText(ctx, "Gagal CSV: ${it.message}", Toast.LENGTH_SHORT).show() }
+                                    }) {
+                                        Text("CSV", fontSize = 10.sp, color = TrilogyColors.Secondary)
                                     }
                                     TextButton(onClick = {
                                         val amt = extractFirstPositiveTotalFromTable(rawContent)
@@ -1589,6 +2045,13 @@ private fun PageEditorView(
         TableChartDialog(
             tableJson = tJson,
             onDismiss = { chartTableJson = null }
+        )
+    }
+
+    kanbanTableJson?.let { tJson ->
+        TableKanbanDialog(
+            tableJson = tJson,
+            onDismiss = { kanbanTableJson = null }
         )
     }
 

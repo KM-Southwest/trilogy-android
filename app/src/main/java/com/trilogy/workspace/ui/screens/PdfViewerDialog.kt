@@ -82,6 +82,7 @@ fun PdfViewerDialog(
     var rendererHolder by remember { mutableStateOf<PdfRenderer?>(null) }
     val overlayStrokes = remember { mutableStateListOf<List<Offset>>() }
     val redoStrokes = remember { mutableStateListOf<List<Offset>>() }
+    var bookmarkedPages by remember { mutableStateOf(setOf<Int>()) }
     var activeStroke by remember { mutableStateOf<List<Offset>>(emptyList()) }
     var drawMode by remember { mutableStateOf(false) }
 
@@ -175,10 +176,40 @@ fun PdfViewerDialog(
                             fontWeight = FontWeight.Bold,
                             color = TrilogyColors.Secondary
                         )
-                        IconButton(
-                            enabled = pageIndex < pageCount - 1,
-                            onClick = { renderPage(pageIndex + 1) }
-                        ) { Icon(Icons.Filled.ChevronRight, contentDescription = "Berikutnya") }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = {
+                                bookmarkedPages = if (pageIndex in bookmarkedPages) {
+                                    bookmarkedPages - pageIndex
+                                } else {
+                                    bookmarkedPages + pageIndex
+                                }
+                            }) {
+                                Text(
+                                    if (pageIndex in bookmarkedPages) "★" else "☆",
+                                    fontSize = 16.sp,
+                                    color = if (pageIndex in bookmarkedPages) TrilogyColors.CatatanYellow else TrilogyColors.TextMuted
+                                )
+                            }
+                            IconButton(
+                                enabled = pageIndex < pageCount - 1,
+                                onClick = { renderPage(pageIndex + 1) }
+                            ) { Icon(Icons.Filled.ChevronRight, contentDescription = "Berikutnya") }
+                        }
+                    }
+
+                    if (bookmarkedPages.isNotEmpty()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Bookmark:", fontSize = 10.sp, color = TrilogyColors.TextMuted)
+                            bookmarkedPages.sorted().forEach { bmIdx ->
+                                TextButton(onClick = { renderPage(bmIdx) }) {
+                                    Text(
+                                        "★${bmIdx + 1}",
+                                        fontSize = 10.sp,
+                                        color = if (bmIdx == pageIndex) TrilogyColors.CatatanYellow else TrilogyColors.Secondary
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     renderedBitmap?.let { bmp ->

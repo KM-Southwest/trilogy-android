@@ -112,6 +112,7 @@ class MainActivity : FragmentActivity() {
             prevHandler?.uncaughtException(thread, throwable)
         }
         AlarmHelper.ensureChannel(this)
+        handleIncomingSharedText()
         setContent {
             val context = LocalContext.current
             val store = remember { SecureStore(context) }
@@ -148,6 +149,59 @@ class MainActivity : FragmentActivity() {
                     )
                 }
             }
+        }
+    }
+
+    private fun handleIncomingSharedText() {
+        try {
+            if (intent?.action != android.content.Intent.ACTION_SEND || intent?.type != "text/plain") return
+            val shared = intent.getStringExtra(android.content.Intent.EXTRA_TEXT)?.trim().orEmpty()
+            if (shared.isEmpty()) return
+            val repo = LocalRepository(this)
+            val now = java.time.Instant.now().toString()
+            val nbs = repo.list("catatan", "notebooks")
+            val inboxNb = nbs.firstOrNull {
+                it.data.optString("title", it.data.optString("name", "")).equals("Inbox", true)
+            } ?: run {
+                val nbId = "nb-inbox"
+                val nbObj = org.json.JSONObject()
+                    .put("uid", nbId)
+                    .put("title", "Inbox")
+                    .put("name", "Inbox")
+                    .put("is_locked", 0)
+                    .put("updated_at", now)
+                repo.upsertLocalEdit("catatan", "notebooks", nbId, nbObj)
+                com.trilogy.workspace.data.LocalRecord("catatan", "notebooks", nbId, nbObj, now, true)
+            }
+            val notes = repo.list("catatan", "notes")
+            val inboxNote = notes.firstOrNull {
+                it.data.optString("notebook_uid", "") == inboxNb.syncId &&
+                    it.data.optString("title", "").equals("Quick Notes", true)
+            } ?: run {
+                val nId = "note-inbox-quick"
+                val nObj = org.json.JSONObject()
+                    .put("uid", nId)
+                    .put("title", "Quick Notes")
+                    .put("notebook_uid", inboxNb.syncId)
+                    .put("updated_at", now)
+                repo.upsertLocalEdit("catatan", "notes", nId, nObj)
+                com.trilogy.workspace.data.LocalRecord("catatan", "notes", nId, nObj, now, true)
+            }
+            val pTitle = shared.lineSequence().firstOrNull()?.take(36)?.ifBlank { "Dari Share" } ?: "Dari Share"
+            val pId = "page-${java.util.UUID.randomUUID().toString().take(12)}"
+            val pObj = org.json.JSONObject()
+                .put("uid", pId)
+                .put("title", pTitle)
+                .put("content", shared)
+                .put("content_text", shared)
+                .put("note_uid", inboxNote.syncId)
+                .put("notebook_uid", inboxNb.syncId)
+                .put("status", "Draft")
+                .put("updated_at", now)
+            repo.upsertLocalEdit("catatan", "pages", pId, pObj)
+            android.widget.Toast.makeText(this, "Teks disimpan ke Catatan → Inbox!", android.widget.Toast.LENGTH_LONG).show()
+            intent.action = null
+        } catch (_: Exception) {
         }
     }
 }

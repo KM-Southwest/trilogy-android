@@ -112,6 +112,80 @@ object CatatanExportHelper {
         exportVisualPdf(context, title, body, emptyList())
 
     /**
+     * Ekspor satu blok tabel menjadi file CSV (RFC-4180) dengan evaluasi formula read-only
+     * tanpa mengubah token checklist ☐ / ☑ yang tersimpan.
+     */
+    fun exportTableCsv(context: Context, title: String, tableJson: String): Result<String> {
+        return try {
+            val parsed = JSONObject(tableJson)
+            val cellsArr = parsed.optJSONArray("cells")
+                ?: throw IllegalArgumentException("Data tabel kosong.")
+            val grid = mutableListOf<List<String>>()
+            for (r in 0 until cellsArr.length()) {
+                val rArr = cellsArr.optJSONArray(r) ?: continue
+                val cols = mutableListOf<String>()
+                for (c in 0 until rArr.length()) cols.add(rArr.optString(c, ""))
+                grid.add(cols)
+            }
+            val csv = grid.joinToString("\n") { row ->
+                row.joinToString(",") { cell ->
+                    val disp = if (cell.trim().startsWith("=")) {
+                        CatatanFormulaEngine.evaluateCellDisplay(cell, grid)
+                    } else cell
+                    if (disp.contains(",") || disp.contains("\"") || disp.contains("\n")) {
+                        "\"${disp.replace("\"", "\"\"")}\""
+                    } else disp
+                }
+            }
+            saveToDownloads(
+                context,
+                "Trilogy_${safeName(title)}_Tabel_${LocalDate.now()}.csv",
+                "text/csv",
+                csv.toByteArray(Charsets.UTF_8)
+            )
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Ekspor satu Notebook beserta grup (notes), halaman (pages), dan bloknya (page_blocks)
+     * sebagai file JSON portabel (.trilogy_nb.json) ke folder Downloads.
+     */
+    fun exportNotebookBundle(
+        context: Context,
+        notebook: LocalRecord,
+        notes: List<LocalRecord>,
+        pages: List<LocalRecord>,
+        blocks: List<LocalRecord>
+    ): Result<String> {
+        return try {
+            val nbTitle = notebook.data.optString("title", notebook.data.optString("name", "Notebook"))
+            val noteArr = JSONArray()
+            notes.forEach { noteArr.put(JSONObject().put("sync_id", it.syncId).put("data", it.data)) }
+            val pageArr = JSONArray()
+            pages.forEach { pageArr.put(JSONObject().put("sync_id", it.syncId).put("data", it.data)) }
+            val blockArr = JSONArray()
+            blocks.forEach { blockArr.put(JSONObject().put("sync_id", it.syncId).put("data", it.data)) }
+            val bundle = JSONObject()
+                .put("format", "trilogy_notebook_v1")
+                .put("exported_at", java.time.Instant.now().toString())
+                .put("notebook", JSONObject().put("sync_id", notebook.syncId).put("data", notebook.data))
+                .put("notes", noteArr)
+                .put("pages", pageArr)
+                .put("page_blocks", blockArr)
+            saveToDownloads(
+                context,
+                "Trilogy_${safeName(nbTitle)}_${LocalDate.now()}.trilogy_nb.json",
+                "application/json",
+                bundle.toString(2).toByteArray(Charsets.UTF_8)
+            )
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
      * Ekspor PDF visual: merender judul, teks, heading, token checklist (☐ / ☑),
      * grid tabel (dengan evaluasi formula read-only), serta coretan ink langsung ke halaman PDF.
      */
