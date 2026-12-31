@@ -888,6 +888,9 @@ private fun PlanningTab(repo: LocalRepository, revision: Int, onDataChanged: (St
     var rName by remember { mutableStateOf("") }
     var rAmt by remember { mutableStateOf("") }
     var savingGoalTarget by remember { mutableStateOf<com.trilogy.workspace.data.LocalRecord?>(null) }
+    var linkGoalTarget by remember { mutableStateOf<com.trilogy.workspace.data.LocalRecord?>(null) }
+    var expertScenario by remember { mutableStateOf(0) }
+    var expertFixedIncome by remember { mutableStateOf("") }
 
     Card(colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
