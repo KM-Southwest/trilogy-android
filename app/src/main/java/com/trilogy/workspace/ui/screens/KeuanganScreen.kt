@@ -90,6 +90,7 @@ fun KeuanganScreen(
     var archiveSubTab by remember { mutableIntStateOf(0) }
     var toolsSubTab by remember { mutableIntStateOf(0) }
     var privacyMode by remember { mutableStateOf(false) }
+    var compactDensity by remember { mutableStateOf(false) }
     var showQuickAddSheet by remember { mutableStateOf(false) }
     val tabs = listOf("Catat", "Rencana", "Summary", "Arsip", "Alat")
     val dirtyCount = remember(revision) { repo.countDirty() }
@@ -151,8 +152,13 @@ fun KeuanganScreen(
                     SyncStatusBadge(dirtyCount = dirtyCount)
                 }
             }
-            OutlinedButton(onClick = { privacyMode = !privacyMode }) {
-                Text(if (privacyMode) "Tampil Rp" else "Sembunyi", fontSize = 10.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(onClick = { compactDensity = !compactDensity }) {
+                    Text(if (compactDensity) "Lega" else "Padat", fontSize = 10.sp)
+                }
+                OutlinedButton(onClick = { privacyMode = !privacyMode }) {
+                    Text(if (privacyMode) "Tampil Rp" else "Sembunyi", fontSize = 10.sp)
+                }
             }
         }
 
@@ -161,6 +167,7 @@ fun KeuanganScreen(
             repo = repo,
             revision = revision,
             privacyMode = privacyMode,
+            compactDensity = compactDensity,
             onQuickAddClick = { showQuickAddSheet = true }
         )
 
@@ -1416,6 +1423,7 @@ private fun ComingSoonTab() {
 @Composable
 private fun AuditTab(repo: LocalRepository, revision: Int, onDataChanged: (String) -> Unit) {
     var query by remember { mutableStateOf("") }
+    var typeFilter by remember { mutableStateOf("all") } // all | income | expense
     var selectedMonth by remember { mutableStateOf("Semua") }
     var dateFrom by remember { mutableStateOf("") }
     var dateTo by remember { mutableStateOf("") }
@@ -1447,10 +1455,11 @@ private fun AuditTab(repo: LocalRepository, revision: Int, onDataChanged: (Strin
             .take(12)
     }
     val hasRange = dateFrom.length >= 10 || dateTo.length >= 10
-    val txs = remember(allTxs, query, selectedMonth, dateFrom, dateTo) {
+    val txs = remember(allTxs, query, typeFilter, selectedMonth, dateFrom, dateTo) {
         val q = query.trim().lowercase()
         allTxs.filter {
             val ymd = it.data.optString("occurred_at", it.updatedAt).take(10)
+            val matchType = typeFilter == "all" || it.data.optString("tx_type") == typeFilter
             val matchDate = if (hasRange) {
                 (dateFrom.length < 10 || ymd >= dateFrom.take(10)) &&
                     (dateTo.length < 10 || ymd <= dateTo.take(10))
@@ -1458,8 +1467,21 @@ private fun AuditTab(repo: LocalRepository, revision: Int, onDataChanged: (Strin
                 selectedMonth == "Semua" || ymd.startsWith(selectedMonth)
             }
             val matchQuery = q.isEmpty() || "${it.data.optString("item_name")} ${it.data.optString("counterparty")} ${it.data.optString("account_name")}".lowercase().contains(q)
-            matchDate && matchQuery
+            matchType && matchDate && matchQuery
         }
+    }
+
+    // B4: Filter cepat tipe transaksi & bulan ini
+    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FilterChip(selected = typeFilter == "all", onClick = { typeFilter = "all" }, label = { Text("Semua", fontSize = 10.sp) })
+        FilterChip(selected = typeFilter == "income", onClick = { typeFilter = "income" }, label = { Text("+ Masuk", fontSize = 10.sp) })
+        FilterChip(selected = typeFilter == "expense", onClick = { typeFilter = "expense" }, label = { Text("− Keluar", fontSize = 10.sp) })
+        val thisYm = java.time.LocalDate.now().toString().take(7)
+        FilterChip(
+            selected = selectedMonth == thisYm,
+            onClick = { dateFrom = ""; dateTo = ""; selectedMonth = if (selectedMonth == thisYm) "Semua" else thisYm },
+            label = { Text("Bulan Ini", fontSize = 10.sp) }
+        )
     }
 
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {

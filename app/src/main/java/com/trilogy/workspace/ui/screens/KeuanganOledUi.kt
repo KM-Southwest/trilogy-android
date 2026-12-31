@@ -1,6 +1,8 @@
 package com.trilogy.workspace.ui.screens
 
+import android.content.Intent
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,8 +27,11 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,12 +40,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.trilogy.workspace.data.LocalRecord
 import com.trilogy.workspace.data.LocalRepository
 import com.trilogy.workspace.ui.theme.TrilogyColors
 import org.json.JSONObject
@@ -98,14 +109,38 @@ fun SyncStatusBadge(dirtyCount: Int) {
     }
 }
 
-/** Verdict Card "Am I Okay?" di bagian paling atas tab Keuangan. */
+/** Verdict Card "Am I Okay?" di bagian paling atas tab Keuangan (mendukung Sparkline 14 hari & Density Toggle). */
 @Composable
 fun FinanceVerdictCard(
     repo: LocalRepository,
     revision: Int,
     privacyMode: Boolean,
+    compactDensity: Boolean = false,
     onQuickAddClick: () -> Unit
 ) {
+    val sparkPoints = remember(revision) {
+        val today = LocalDate.now()
+        var running = repo.list("keuangan", "accounts").sumOf { it.data.optDouble("initial_balance", 0.0) }
+        val deltaByDay = mutableMapOf<String, Double>()
+        repo.list("keuangan", "transactions").forEach { rec ->
+            val d = rec.data
+            val amt = d.optDouble("amount_idr", d.optDouble("amount", 0.0))
+            val ymd = d.optString("occurred_at", rec.updatedAt).take(10)
+            val delta = when (d.optString("tx_type", d.optString("type", ""))) {
+                "income" -> amt
+                "expense" -> -amt
+                else -> 0.0
+            }
+            deltaByDay[ymd] = (deltaByDay[ymd] ?: 0.0) + delta
+        }
+        val startDay = today.minusDays(13).toString()
+        deltaByDay.filterKeys { it < startDay }.values.forEach { running += it }
+        (0..13).map { offset ->
+            val ds = today.minusDays((13 - offset).toLong()).toString()
+            running += (deltaByDay[ds] ?: 0.0)
+            running
+        }
+    }
     val summary = remember(revision) {
         val accounts = repo.list("keuangan", "accounts")
         val txs = repo.list("keuangan", "transactions")
@@ -165,7 +200,10 @@ fun FinanceVerdictCard(
         border = BorderStroke(1.dp, KeuanganOledTokens.Border),
         shape = RoundedCornerShape(16.dp)
     ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(
+            modifier = Modifier.padding(if (compactDensity) 12.dp else 16.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compactDensity) 6.dp else 10.dp)
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -189,6 +227,15 @@ fun FinanceVerdictCard(
                 ) {
                     Text("+ Catat", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
+            }
+
+            // B1: Sparkline Tren Saldo 14 Hari
+            if (!privacyMode && sparkPoints.size >= 2) {
+                BalanceSparkline(
+                    points = sparkPoints,
+                    lineColor = liqCol,
+                    modifier = Modifier.fillMaxWidth().height(if (compactDensity) 26.dp else 34.dp)
+                )
             }
 
             Row(
@@ -271,6 +318,7 @@ fun QuickAddTransactionSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var txType by remember { mutableStateOf("expense") }
+    var nlpLine by remember { mutableStateOf("") }
     var amountStr by remember { mutableStateOf("") }
     var itemName by remember { mutableStateOf("") }
     var categoryName by remember { mutableStateOf("") }
@@ -287,6 +335,39 @@ fun QuickAddTransactionSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text("Catat Transaksi Cepat", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = TrilogyColors.Secondary)
+            // B2: NLP Quick-Fill langsung di dalam Bottom Sheet
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = nlpLine,
+                    onValueChange = { nlpLine = it },
+                    label = { Text("Ketik cepat: kopi 25rb bca", fontSize = 11.sp) },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedButton(
+                    onClick = {
+                        val raw = nlpLine.trim().lowercase()
+                        if (raw.isEmpty()) return@OutlinedButton
+                        txType = if (listOf("gaji", "bonus", "terima", "masuk", "refund", "cashback").any { it in raw }) "income" else "expense"
+                        val m = java.util.regex.Pattern.compile("(\\d+(?:[.,]\\d+)?)\\s*(jt|juta|rb|ribu|k|m)?\\b", java.util.regex.Pattern.CASE_INSENSITIVE).matcher(raw)
+                        var cleanItem = nlpLine.trim()
+                        if (m.find()) {
+                            val num = m.group(1)?.replace(",", ".")?.toDoubleOrNull() ?: 0.0
+                            val mult = when (m.group(2).orEmpty().lowercase()) {
+                                "jt", "juta", "m" -> 1_000_000.0
+                                "rb", "ribu", "k" -> 1_000.0
+                                else -> 1.0
+                            }
+                            amountStr = (num * mult).toLong().toString()
+                            cleanItem = cleanItem.replace(m.group(0).orEmpty(), "", ignoreCase = true)
+                        }
+                        itemName = cleanItem.replace(Regex("\\s+"), " ").trim().ifBlank { nlpLine.trim() }
+                        val sug = suggestCategoryForItem(repo, itemName)
+                        if (sug.isNotEmpty()) categoryName = sug
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) { Text("Isi", fontSize = 11.sp) }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(
                     selected = txType == "expense",
@@ -361,6 +442,161 @@ fun QuickAddTransactionSheet(
                 ) { Text("Simpan", fontWeight = FontWeight.Bold) }
             }
             Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+/** B1: Sparkline garis mini tren saldo 14 hari. */
+@Composable
+fun BalanceSparkline(points: List<Double>, lineColor: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        if (points.size < 2) return@Canvas
+        val minV = points.minOrNull() ?: 0.0
+        val maxV = points.maxOrNull() ?: 1.0
+        val range = (maxV - minV).takeIf { it > 0.0 } ?: 1.0
+        val stepX = size.width / (points.size - 1).coerceAtLeast(1)
+        val path = Path()
+        points.forEachIndexed { idx, v ->
+            val x = idx * stepX
+            val y = size.height - (((v - minV) / range) * (size.height - 6f) + 3f).toFloat()
+            if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        drawPath(path = path, color = lineColor, style = Stroke(width = 3f, cap = StrokeCap.Round))
+        val lastX = (points.size - 1) * stepX
+        val lastY = size.height - (((points.last() - minV) / range) * (size.height - 6f) + 3f).toFloat()
+        drawCircle(color = lineColor, radius = 4f, center = Offset(lastX, lastY))
+    }
+}
+
+/** B3: Empty-state dengan tombol aksi langsung (CTA). */
+@Composable
+fun EmptyStateActionCard(
+    title: String,
+    subtitle: String,
+    actionLabel: String,
+    onAction: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = KeuanganOledTokens.InnerSurface),
+        border = BorderStroke(1.dp, KeuanganOledTokens.Border),
+        shape = RoundedCornerShape(12.dp)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TrilogyColors.TextPrimary)
+            Text(subtitle, fontSize = 11.sp, color = TrilogyColors.TextMuted)
+            OutlinedButton(onClick = onAction, modifier = Modifier.heightIn(min = 44.dp)) {
+                Text(actionLabel, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+/** B2: Kartu Riwayat dengan Swipe kiri (Hapus) & Swipe kanan (Duplikat Hari Ini). */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SwipeableTxRowCard(
+    rec: LocalRecord,
+    privacyMode: Boolean,
+    onDelete: () -> Unit,
+    onDuplicateToday: () -> Unit
+) {
+    val d = rec.data
+    val state = rememberSwipeToDismissBoxState(
+        confirmValueChange = { value ->
+            when (value) {
+                SwipeToDismissBoxValue.EndToStart -> { onDelete(); false }
+                SwipeToDismissBoxValue.StartToEnd -> { onDuplicateToday(); false }
+                else -> false
+            }
+        }
+    )
+    SwipeToDismissBox(
+        state = state,
+        backgroundContent = {
+            val isDup = state.dismissDirection == SwipeToDismissBoxValue.StartToEnd
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (isDup) KeuanganOledTokens.GainSoft.copy(alpha = 0.25f) else KeuanganOledTokens.LossSoft.copy(alpha = 0.25f))
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                contentAlignment = if (isDup) Alignment.CenterStart else Alignment.CenterEnd
+            ) {
+                Text(
+                    if (isDup) "⊕ Duplikat Hari Ini" else "✕ Hapus",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TrilogyColors.TextPrimary
+                )
+            }
+        }
+    ) {
+        val isInc = d.optString("tx_type") == "income"
+        val amt = d.optDouble("amount_idr", d.optDouble("amount", 0.0))
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = KeuanganOledTokens.InnerSurface,
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.dp, KeuanganOledTokens.Border)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(d.optString("item_name", d.optString("category_name", "Transaksi")), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TrilogyColors.TextPrimary)
+                    Text(d.optString("occurred_at", "").take(10), fontSize = 10.sp, color = TrilogyColors.TextMuted)
+                }
+                Text(
+                    "${if (isInc) "+" else "−"}${fmtRpOled(amt, privacyMode)}",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isInc) KeuanganOledTokens.GainSoft else KeuanganOledTokens.LossSoft,
+                    style = TextStyle(fontFeatureSettings = "tnum")
+                )
+            }
+        }
+    }
+}
+
+/** A6: Rekap Tahunan 12 Bulan (Siap Pajak & Zakat) + Bagikan. */
+@Composable
+fun AnnualRecapCard(repo: LocalRepository, revision: Int, privacyMode: Boolean) {
+    val context = LocalContext.current
+    val yr = remember { LocalDate.now().year.toString() }
+    val stats = remember(revision, yr) {
+        val txs = repo.list("keuangan", "transactions").filter { it.data.optString("occurred_at", it.updatedAt).startsWith(yr) }
+        val inc = txs.filter { it.data.optString("tx_type") == "income" }.sumOf { it.data.optDouble("amount_idr", it.data.optDouble("amount", 0.0)) }
+        val exp = txs.filter { it.data.optString("tx_type") == "expense" }.sumOf { it.data.optDouble("amount_idr", it.data.optDouble("amount", 0.0)) }
+        val zakat = txs.filter {
+            val c = it.data.optString("category_name", "").lowercase()
+            it.data.optString("tx_type") == "expense" && (c.contains("zakat") || c.contains("donasi") || c.contains("sedekah"))
+        }.sumOf { it.data.optDouble("amount_idr", it.data.optDouble("amount", 0.0)) }
+        Triple(inc, exp, zakat)
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = KeuanganOledTokens.CardSurface),
+        border = BorderStroke(1.dp, TrilogyColors.Secondary.copy(alpha = 0.30f)),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Rekap Tahunan $yr", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TrilogyColors.Secondary)
+                OutlinedButton(onClick = {
+                    val body = "REKAP TAHUNAN $yr — Rise with Purpose\nMasuk: ${fmtRpOled(stats.first, false)}\nKeluar: ${fmtRpOled(stats.second, false)}\nZakat/Donasi: ${fmtRpOled(stats.third, false)}"
+                    context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, body) }, "Bagikan Rekap Tahunan"))
+                }) { Text("Bagikan", fontSize = 10.sp) }
+            }
+            Text("Masuk: ${fmtRpOled(stats.first, privacyMode)} · Keluar: ${fmtRpOled(stats.second, privacyMode)}", fontSize = 11.sp, color = TrilogyColors.TextPrimary, style = TextStyle(fontFeatureSettings = "tnum"))
+            Text("Zakat/Donasi/Sedekah: ${fmtRpOled(stats.third, privacyMode)}", fontSize = 11.sp, color = TrilogyColors.Secondary, style = TextStyle(fontFeatureSettings = "tnum"))
         }
     }
 }

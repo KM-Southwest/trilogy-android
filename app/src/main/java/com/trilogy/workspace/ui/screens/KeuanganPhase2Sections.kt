@@ -83,15 +83,44 @@ fun KeuanganSmartWrapTab(
     privacyMode: Boolean,
     onDataChanged: (String) -> Unit
 ) {
+    var sectionIdx by remember { mutableIntStateOf(0) }
+    val sectionLabels = listOf("Ringkasan", "Rencana", "Otomasi", "Alat & Data")
+
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        KeuanganTemplatesNlpSection(repo, revision, onDataChanged)
-        KeuanganYnabRulesSection(repo, revision, privacyMode, onDataChanged)
-        FinancialWrapCard(repo, revision, privacyMode)
-        EmergencyFundAndWhatIfCard(repo, revision, privacyMode)
-        SubscriptionTrackerCard(repo, revision, privacyMode)
-        SplitBillCard(repo, onDataChanged)
-        SmartReceiptPasteCard(repo, onDataChanged)
-        OrphanRepairCard(repo, revision, onDataChanged)
+        // B1: Sub-menu ringkas agar tab Smart & Wrap tidak terlalu panjang saat di-scroll
+        SegmentedSubTabBar(
+            options = sectionLabels,
+            selectedIndex = sectionIdx,
+            onSelect = { sectionIdx = it }
+        )
+
+        when (sectionIdx) {
+            0 -> {
+                FinancialWrapCard(repo, revision, privacyMode)
+                AnnualRecapCard(repo, revision, privacyMode)
+                NaturalSpendInsightsCard(repo, revision)
+                RecentSwipeableTransactionsCard(repo, revision, privacyMode, onDataChanged)
+            }
+            1 -> {
+                KeuanganYnabRulesSection(repo, revision, privacyMode, onDataChanged)
+                EmergencyFundAndWhatIfCard(repo, revision, privacyMode)
+                BudgetTemplatesCard(repo, onDataChanged)
+                SinkingFundsZakatThrCard(repo, revision, privacyMode, onDataChanged)
+            }
+            2 -> {
+                NaturalLanguageQuickAddCard(repo, onDataChanged)
+                SmartReceiptPasteCard(repo, onDataChanged)
+                SubscriptionTrackerCard(repo, revision, privacyMode)
+                RecurringRulesManagerCard(repo, revision, privacyMode, onDataChanged)
+                NoSpendDayChallengeCard(repo, revision)
+            }
+            else -> {
+                KeuanganPowerToolsSection(repo, revision, privacyMode, onDataChanged)
+                KeuanganWave6Section(repo, revision, privacyMode, onDataChanged)
+                SplitBillCard(repo, onDataChanged)
+                OrphanRepairCard(repo, revision, onDataChanged)
+            }
+        }
     }
 }
 

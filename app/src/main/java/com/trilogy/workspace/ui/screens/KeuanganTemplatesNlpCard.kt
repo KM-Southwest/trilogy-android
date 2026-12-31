@@ -58,7 +58,7 @@ fun KeuanganTemplatesNlpSection(
 }
 
 @Composable
-private fun NaturalLanguageQuickAddCard(repo: LocalRepository, onDataChanged: (String) -> Unit) {
+fun NaturalLanguageQuickAddCard(repo: LocalRepository, onDataChanged: (String) -> Unit) {
     var raw by remember { mutableStateOf("") }
     var feedback by remember { mutableStateOf("") }
 
@@ -137,7 +137,7 @@ private fun NaturalLanguageQuickAddCard(repo: LocalRepository, onDataChanged: (S
 }
 
 @Composable
-private fun NaturalSpendInsightsCard(repo: LocalRepository, revision: Int) {
+fun NaturalSpendInsightsCard(repo: LocalRepository, revision: Int) {
     val insights = remember(revision) {
         val today = LocalDate.now()
         val w0Start = today.minusDays(6).toString()
@@ -185,7 +185,7 @@ private fun NaturalSpendInsightsCard(repo: LocalRepository, revision: Int) {
 }
 
 @Composable
-private fun BudgetTemplatesCard(repo: LocalRepository, onDataChanged: (String) -> Unit) {
+fun BudgetTemplatesCard(repo: LocalRepository, onDataChanged: (String) -> Unit) {
     var selectedKey by remember { mutableStateOf("50_30_20") }
     var incomeStr by remember { mutableStateOf("5000000") }
     var feedback by remember { mutableStateOf("") }
