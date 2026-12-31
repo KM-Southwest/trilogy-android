@@ -186,6 +186,39 @@ object CatatanExportHelper {
     }
 
     /**
+     * Impor file backup notebook (.trilogy_nb.json) ke LocalRepository.
+     * Mengembalikan jumlah total item (notebook + notes + pages + blocks) yang berhasil diimpor.
+     */
+    fun importNotebookBundle(
+        rawJson: String,
+        upsertFn: (table: String, syncId: String, data: JSONObject) -> Unit
+    ): Result<Int> {
+        return try {
+            val root = JSONObject(rawJson)
+            var count = 0
+            root.optJSONObject("notebook")?.let { nb ->
+                val sid = nb.optString("sync_id", "").ifBlank { "nb-${java.util.UUID.randomUUID().toString().take(10)}" }
+                val data = nb.optJSONObject("data") ?: JSONObject()
+                upsertFn("notebooks", sid, data)
+                count++
+            }
+            listOf("notes", "pages", "page_blocks").forEach { table ->
+                val arr = root.optJSONArray(table) ?: return@forEach
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val sid = o.optString("sync_id", "").ifBlank { "$table-${java.util.UUID.randomUUID().toString().take(10)}" }
+                    val data = o.optJSONObject("data") ?: continue
+                    upsertFn(table, sid, data)
+                    count++
+                }
+            }
+            Result.success(count)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
      * Ekspor PDF visual: merender judul, teks, heading, token checklist (☐ / ☑),
      * grid tabel (dengan evaluasi formula read-only), serta coretan ink langsung ke halaman PDF.
      */

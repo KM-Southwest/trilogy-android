@@ -56,6 +56,18 @@ class TrilogyCatatanWidget : AppWidgetProvider() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val quickInboxIntent = Intent(context, MainActivity::class.java).apply {
+            putExtra("open_module", "catatan")
+            putExtra("open_quick_inbox", true)
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val quickInboxPi = PendingIntent.getActivity(
+            context,
+            302,
+            quickInboxIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
         for (widgetId in appWidgetIds) {
             val views = RemoteViews(context.packageName, R.layout.widget_trilogy_catatan)
             views.setTextViewText(R.id.widget_catatan_summary, summary)
@@ -63,7 +75,7 @@ class TrilogyCatatanWidget : AppWidgetProvider() {
             views.setTextViewText(R.id.widget_catatan_item2, items.getOrNull(1) ?: "")
             views.setTextViewText(R.id.widget_catatan_item3, items.getOrNull(2) ?: "")
             views.setOnClickPendingIntent(R.id.widget_catatan_root, openPi)
-            views.setOnClickPendingIntent(R.id.widget_catatan_quick, openPi)
+            views.setOnClickPendingIntent(R.id.widget_catatan_quick, quickInboxPi)
             appWidgetManager.updateAppWidget(widgetId, views)
         }
     }

@@ -185,6 +185,28 @@ fun InteractiveTableDialog(
                             merges = merges - key
                         }
                     }) { Text("Unmerge", fontSize = 10.sp) }
+                    OutlinedButton(enabled = rows.size > 2, onClick = {
+                        pushUndo()
+                        val header = rows.first()
+                        val sortedBody = rows.drop(1).sortedBy { r ->
+                            r.getOrNull(selC)?.lowercase().orEmpty()
+                        }
+                        rows.clear()
+                        rows.add(header)
+                        sortedBody.forEach { rows.add(it) }
+                        selectCell(selR, selC)
+                    }) { Text("Sort A–Z", fontSize = 10.sp) }
+                    OutlinedButton(enabled = rows.size > 2, onClick = {
+                        pushUndo()
+                        val header = rows.first()
+                        val sortedBody = rows.drop(1).sortedByDescending { r ->
+                            r.getOrNull(selC)?.lowercase().orEmpty()
+                        }
+                        rows.clear()
+                        rows.add(header)
+                        sortedBody.forEach { rows.add(it) }
+                        selectCell(selR, selC)
+                    }) { Text("Sort Z–A", fontSize = 10.sp) }
                 }
 
                 // Quick formula & checklist token chips
