@@ -69,7 +69,7 @@ fun KeuanganYnabRulesSection(
 private fun AgeOfMoneyAndStreakCard(repo: LocalRepository, revision: Int) {
     val stats = remember(revision) {
         val txs = repo.list("keuangan", "transactions")
-            .filter { it.data.optString("tx_type") in listOf("income", "expense") }
+            .filter { txTypeOf(it.data) in listOf("income", "expense") }
             .sortedBy { it.data.optString("occurred_at", it.updatedAt) }
 
         val incomes = ArrayDeque<Pair<LocalDate, Double>>()
@@ -83,7 +83,7 @@ private fun AgeOfMoneyAndStreakCard(repo: LocalRepository, revision: Int) {
             val dt = runCatching { LocalDate.parse(ymd) }.getOrNull() ?: return@forEach
             val amt = d.optDouble("amount_idr", d.optDouble("amount", 0.0))
             if (amt <= 0.0) return@forEach
-            if (d.optString("tx_type") == "income") {
+            if (txTypeOf(d) == "income") {
                 incomes.addLast(dt to amt)
             } else {
                 expByDay[ymd] = (expByDay[ymd] ?: 0.0) + amt
@@ -165,7 +165,7 @@ private fun BudgetRolloverReallocateCard(
     val budgets = remember(revision, curYm) {
         val spentMap = mutableMapOf<String, Double>()
         repo.list("keuangan", "transactions")
-            .filter { it.data.optString("tx_type") == "expense" && it.data.optString("occurred_at").startsWith(curYm) }
+            .filter { txTypeOf(it.data) == "expense" && it.data.optString("occurred_at").startsWith(curYm) }
             .forEach { r ->
                 val c = r.data.optString("category_name").trim().lowercase()
                 spentMap[c] = (spentMap[c] ?: 0.0) + r.data.optDouble("amount_idr", r.data.optDouble("amount", 0.0))

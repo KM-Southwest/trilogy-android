@@ -34,8 +34,7 @@ class FinanceNotificationListener : NotificationListenerService() {
 
         val matcher = AMOUNT_PATTERN.matcher(combined)
         if (!matcher.find()) return
-        val rawNum = matcher.group(1)?.replace(".", "")?.replace(",", "")?.trim().orEmpty()
-        val amount = rawNum.toDoubleOrNull() ?: return
+        val amount = com.trilogy.workspace.ui.screens.parseMoneyAmount(matcher.group(1).orEmpty())
         if (amount <= 0.0) return
 
         val low = combined.lowercase()

@@ -123,7 +123,7 @@ fun GlobalSearchDialog(
                     amtToken.endsWith("rb") -> (amtToken.dropLast(2).toDoubleOrNull() ?: 0.0) * 1000.0
                     amtToken.endsWith("k") -> (amtToken.dropLast(1).toDoubleOrNull() ?: 0.0) * 1000.0
                     amtToken.endsWith("jt") -> (amtToken.dropLast(2).toDoubleOrNull() ?: 0.0) * 1_000_000.0
-                    else -> amtToken.replace(".", "").replace(",", "").toDoubleOrNull() ?: 0.0
+                    else -> parseMoneyAmount(amtToken)
                 }.toLong()
                 val note = if (parts.size > 1) parts[1].trim() else "Transaksi Cepat"
                 if (amount <= 0L) {
@@ -132,11 +132,15 @@ fun GlobalSearchDialog(
                 }
                 val sid = "tx_${UUID.randomUUID().toString().take(8)}"
                 val data = JSONObject()
+                    .put("tx_type", if (isIncome) "income" else "expense")
                     .put("type", if (isIncome) "income" else "expense")
                     .put("amount", amount)
                     .put("amount_idr", amount)
+                    .put("currency", "Rp")
+                    .put("item_name", note)
                     .put("notes", note)
                     .put("account_name", "Belum Ditentukan")
+                    .put("occurred_at", LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")))
                     .put("tx_datetime", LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")))
                     .put("updated_at", nowIso)
                 repo.upsertLocalEdit("keuangan", "transactions", sid, data)

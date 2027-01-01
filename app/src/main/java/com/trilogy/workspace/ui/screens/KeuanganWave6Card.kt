@@ -85,7 +85,7 @@ private fun NetWorthTrend6to12mCard(repo: LocalRepository, revision: Int, privac
         repo.list("keuangan", "transactions").forEach { rec ->
             val ym = rec.data.optString("occurred_at", rec.updatedAt).take(7)
             val amt = rec.data.optDouble("amount_idr", rec.data.optDouble("amount", 0.0))
-            val delta = when (rec.data.optString("tx_type")) {
+            val delta = when (txTypeOf(rec.data)) {
                 "income" -> amt
                 "expense" -> -amt
                 else -> 0.0
@@ -208,7 +208,7 @@ fun NoSpendDayChallengeCard(repo: LocalRepository, revision: Int) {
     val target = 8
     val noSpendCount = remember(revision, ym) {
         val spendDays = repo.list("keuangan", "transactions")
-            .filter { it.data.optString("tx_type") == "expense" && it.data.optString("occurred_at").startsWith(ym) }
+            .filter { txTypeOf(it.data) == "expense" && it.data.optString("occurred_at").startsWith(ym) }
             .map { it.data.optString("occurred_at").take(10) }
             .toSet()
         (1..today.dayOfMonth).count { day ->

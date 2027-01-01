@@ -105,20 +105,23 @@ fun KeuanganScreen(
         var ran = 0
         rules.forEach { r ->
             val d = r.data
-            if (d.optString("last_run_month", "") != currentYm) {
+            val isActive = d.optInt("is_active", 1) == 1
+            if (isActive && d.optString("last_run_month", "") != currentYm) {
                 val amt = d.optDouble("amount", 0.0)
                 if (amt > 0.0) {
                     val nowStr = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
                     val txId = "tx-rec-${UUID.randomUUID().toString().take(10)}"
+                    val rTitle = d.optString("title", d.optString("name", "Rutin")).ifBlank { "Rutin" }
+                    val rAcc = d.optString("account_name", "Belum Ditentukan").ifBlank { "Belum Ditentukan" }
                     repo.upsertLocalEdit(
                         "keuangan", "transactions", txId,
                         JSONObject()
-                            .put("tx_type", d.optString("tx_type", "expense"))
+                            .put("tx_type", txTypeOf(d).ifBlank { "expense" })
                             .put("amount", amt)
                             .put("amount_idr", amt)
                             .put("currency", "Rp")
-                            .put("item_name", "${d.optString("name", "Rutin")} (Auto)")
-                            .put("account_name", "Belum Ditentukan")
+                            .put("item_name", "$rTitle (Auto)")
+                            .put("account_name", rAcc)
                             .put("occurred_at", nowStr)
                             .put("created_at", nowStr)
                     )
@@ -287,13 +290,13 @@ private fun EntryTab(repo: LocalRepository, revision: Int, onDataChanged: (Strin
             val amt = d.optDouble("amount_idr", d.optDouble("amount", 0.0))
             val src = cleanOptStr(d, "account_name").ifEmpty { byId[d.optInt("account_id", -1)] ?: "Belum Ditentukan" }
             val dst = cleanOptStr(d, "target_account_name").ifEmpty { byId[d.optInt("target_account_id", -1)] ?: "" }
-            map[src] = (map[src] ?: 0.0) + when (d.optString("tx_type")) {
+            map[src] = (map[src] ?: 0.0) + when (txTypeOf(d)) {
                 "income" -> amt
                 "expense" -> -amt
                 "transfer" -> -amt
                 else -> 0.0
             }
-            if (d.optString("tx_type") == "transfer" && dst.isNotEmpty()) {
+            if (txTypeOf(d) == "transfer" && dst.isNotEmpty()) {
                 map[dst] = (map[dst] ?: 0.0) + amt
             }
         }
@@ -759,7 +762,18 @@ private fun CommitmentsTab(repo: LocalRepository, revision: Int, onDataChanged: 
                             val sid = "debt-a-${UUID.randomUUID().toString().take(10)}"
                             repo.upsertLocalEdit(
                                 "keuangan", "debts", sid,
-                                JSONObject().put("source_name", debtName.trim()).put("principal_amount", amt).put("installment_amount", amt).put("status", "Aktif").put("created_at", nowStr)
+                                JSONObject()
+                                    .put("source_name", debtName.trim())
+                                    .put("currency", "Rp")
+                                    .put("principal_received", amt)
+                                    .put("principal_amount", amt)
+                                    .put("installment_amount", amt)
+                                    .put("total_periods", 1)
+                                    .put("initial_paid_amount", 0.0)
+                                    .put("remaining_amount", amt)
+                                    .put("start_date", nowStr.take(10))
+                                    .put("status", "Aktif")
+                                    .put("created_at", nowStr)
                             )
                             debtName = ""; debtAmt = ""
                             onDataChanged("Hutang baru ditambahkan.")
@@ -846,7 +860,17 @@ private fun CommitmentsTab(repo: LocalRepository, revision: Int, onDataChanged: 
                             val sid = "recv-a-${UUID.randomUUID().toString().take(10)}"
                             repo.upsertLocalEdit(
                                 "keuangan", "receivables", sid,
-                                JSONObject().put("borrower_name", recvName.trim()).put("principal_amount", amt).put("status", "Aktif").put("created_at", nowStr)
+                                JSONObject()
+                                    .put("borrower_name", recvName.trim())
+                                    .put("currency", "Rp")
+                                    .put("principal_amount", amt)
+                                    .put("interest_type", "none")
+                                    .put("expected_total_amount", amt)
+                                    .put("initial_received_amount", 0.0)
+                                    .put("remaining_amount", amt)
+                                    .put("start_date", nowStr.take(10))
+                                    .put("status", "Aktif")
+                                    .put("created_at", nowStr)
                             )
                             recvName = ""; recvAmt = ""
                             onDataChanged("Piutang baru ditambahkan.")
@@ -861,7 +885,7 @@ private fun CommitmentsTab(repo: LocalRepository, revision: Int, onDataChanged: 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(d.optString("borrower_name", "-"), fontWeight = FontWeight.SemiBold)
-                        Text(formatIdr(d.optDouble("principal_amount", 0.0)), fontSize = 11.sp, color = TrilogyColors.TextMuted)
+                        Text(formatIdr(recvRemainingOf(d)), fontSize = 11.sp, color = TrilogyColors.TextMuted)
                     }
                     OutlinedButton(onClick = {
                         val next = JSONObject(d.toString()).put("status", if (isLunas) "Aktif" else "Lunas")
@@ -1208,8 +1232,8 @@ private fun SummaryTab(repo: LocalRepository, revision: Int) {
             }
         }
     }
-    val income = txs.filter { it.data.optString("tx_type") == "income" }.sumOf { it.data.optDouble("amount_idr", it.data.optDouble("amount", 0.0)) }
-    val expense = txs.filter { it.data.optString("tx_type") == "expense" }.sumOf { it.data.optDouble("amount_idr", it.data.optDouble("amount", 0.0)) }
+    val income = txs.filter { txTypeOf(it.data) == "income" }.sumOf { it.data.optDouble("amount_idr", it.data.optDouble("amount", 0.0)) }
+    val expense = txs.filter { txTypeOf(it.data) == "expense" }.sumOf { it.data.optDouble("amount_idr", it.data.optDouble("amount", 0.0)) }
     val total = (income + expense).coerceAtLeast(1.0)
     val inSweep = ((income / total) * 360f).toFloat()
 
@@ -1222,7 +1246,7 @@ private fun SummaryTab(repo: LocalRepository, revision: Int) {
             if (ym.length == 7 && ym[4] == '-') {
                 val (oldIn, oldEx) = map[ym] ?: (0.0 to 0.0)
                 val amt = d.optDouble("amount_idr", d.optDouble("amount", 0.0))
-                val t = d.optString("tx_type", "")
+                val t = txTypeOf(d)
                 if (t == "income") map[ym] = (oldIn + amt) to oldEx
                 else if (t == "expense") map[ym] = oldIn to (oldEx + amt)
             }
@@ -1372,7 +1396,7 @@ private fun SummaryTab(repo: LocalRepository, revision: Int) {
             val amt = d.optDouble("amount_idr", d.optDouble("amount", 0.0))
             val src = cleanOptStr(d, "account_name").ifEmpty { byId[d.optInt("account_id", -1)] ?: "Belum Ditentukan" }
             val dst = cleanOptStr(d, "target_account_name").ifEmpty { byId[d.optInt("target_account_id", -1)] ?: "" }
-            val t = d.optString("tx_type", "")
+            val t = txTypeOf(d)
             map[src] = (map[src] ?: 0.0) + when (t) {
                 "income" -> amt
                 "expense", "transfer" -> -amt
@@ -1384,9 +1408,9 @@ private fun SummaryTab(repo: LocalRepository, revision: Int) {
     }
     val liquidAssets = accountBalances.values.sum()
     val activeRecv = recvs.filter { it.data.optString("status", "Aktif") != "Lunas" }
-        .sumOf { it.data.optDouble("principal_amount", 0.0) }
+        .sumOf { recvRemainingOf(it.data) }
     val activeDebt = debts.filter { it.data.optString("status", "Aktif") != "Lunas" }
-        .sumOf { it.data.optDouble("remaining_amount", it.data.optDouble("principal_amount", it.data.optDouble("installment_amount", 0.0))) }
+        .sumOf { debtRemainingOf(it.data) }
     val totalAssets = liquidAssets + activeRecv
     val netWorth = totalAssets - activeDebt
 
@@ -1394,7 +1418,7 @@ private fun SummaryTab(repo: LocalRepository, revision: Int) {
     var catMode by remember { mutableStateOf("expense") }
     val catBreakdown = remember(txs, catMode, catById) {
         val map = mutableMapOf<String, Pair<Double, Int>>()
-        txs.filter { it.data.optString("tx_type") == catMode }.forEach { r ->
+        txs.filter { txTypeOf(it.data) == catMode }.forEach { r ->
             val cat = cleanOptStr(r.data, "category_name")
                 .ifEmpty { cleanOptStr(r.data, "category") }
                 .ifEmpty { catById[r.data.optInt("category_id", -1)] ?: "Tanpa Kategori" }
@@ -1415,7 +1439,7 @@ private fun SummaryTab(repo: LocalRepository, revision: Int) {
     )
 
     // --- 4. Rata-rata Harian/Bulanan & Top 5 Pengeluaran Terbesar ---
-    val expenseTxs = remember(txs) { txs.filter { it.data.optString("tx_type") == "expense" } }
+    val expenseTxs = remember(txs) { txs.filter { txTypeOf(it.data) == "expense" } }
     val distinctDays = remember(expenseTxs) {
         expenseTxs.map { it.data.optString("occurred_at", it.updatedAt).take(10) }
             .filter { it.length == 10 }.distinct().size.coerceAtLeast(1)
@@ -1477,7 +1501,7 @@ private fun SummaryTab(repo: LocalRepository, revision: Int) {
                                 val dt = cleanOptStr(d, "occurred_at").ifEmpty { r.updatedAt }.take(10)
                                 val nm = cleanOptStr(d, "item_name").ifEmpty { cleanOptStr(d, "counterparty") }.ifEmpty { "Item" }
                                 val amt = d.optDouble("amount_idr", d.optDouble("amount", 0.0))
-                                val sign = if (d.optString("tx_type") == "income") "+" else "-"
+                                val sign = if (txTypeOf(d) == "income") "+" else "-"
                                 "$dt · $nm" to "$sign${formatIdr(amt)}"
                             }
                         )
@@ -1628,7 +1652,7 @@ private fun AuditTab(repo: LocalRepository, revision: Int, onDataChanged: (Strin
         val q = query.trim().lowercase()
         allTxs.filter {
             val ymd = it.data.optString("occurred_at", it.updatedAt).take(10)
-            val matchType = typeFilter == "all" || it.data.optString("tx_type") == typeFilter
+            val matchType = typeFilter == "all" || txTypeOf(it.data) == typeFilter
             val matchDate = if (hasRange) {
                 (dateFrom.length < 10 || ymd >= dateFrom.take(10)) &&
                     (dateTo.length < 10 || ymd <= dateTo.take(10))
@@ -1670,7 +1694,7 @@ private fun AuditTab(repo: LocalRepository, revision: Int, onDataChanged: (Strin
     }
     txs.take(100).forEach { rec ->
         val d = rec.data
-        val type = d.optString("tx_type")
+        val type = txTypeOf(d)
         val amt = d.optDouble("amount_idr", d.optDouble("amount", 0.0))
         val col = if (type == "income") TrilogyColors.Ok else if (type == "transfer") TrilogyColors.Secondary else TrilogyColors.Danger
         Card(

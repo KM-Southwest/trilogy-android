@@ -200,7 +200,7 @@ fun SummaryInteractiveDashboard(
             val amt = d.optDouble("amount_idr", d.optDouble("amount", 0.0))
             val src = cleanJsonStr(d, "account_name").ifEmpty { accById[d.optInt("account_id", -1)] ?: "Belum Ditentukan" }
             val dst = cleanJsonStr(d, "target_account_name").ifEmpty { accById[d.optInt("target_account_id", -1)] ?: "" }
-            val t = cleanJsonStr(d, "tx_type")
+            val t = txTypeOf(d)
             map[src] = (map[src] ?: 0.0) + when (t) {
                 "income" -> amt
                 "expense", "transfer" -> -amt
@@ -222,13 +222,13 @@ fun SummaryInteractiveDashboard(
         }
     }
     val activeRecv = recvs.filter { cleanJsonStr(it.data, "status").ifEmpty { "Aktif" } != "Lunas" }
-        .sumOf { it.data.optDouble("principal_amount", 0.0) }
+        .sumOf { recvRemainingOf(it.data) }
     val activeDebt = debts.filter { cleanJsonStr(it.data, "status").ifEmpty { "Aktif" } != "Lunas" }
-        .sumOf { it.data.optDouble("remaining_amount", it.data.optDouble("principal_amount", it.data.optDouble("installment_amount", 0.0))) }
+        .sumOf { debtRemainingOf(it.data) }
     val netWorth = (liquidAssets + investmentMarket + activeRecv) - activeDebt
-    val income = filteredTxs.filter { cleanJsonStr(it.data, "tx_type") == "income" }
+    val income = filteredTxs.filter { txTypeOf(it.data) == "income" }
         .sumOf { it.data.optDouble("amount_idr", it.data.optDouble("amount", 0.0)) }
-    val expense = filteredTxs.filter { cleanJsonStr(it.data, "tx_type") == "expense" }
+    val expense = filteredTxs.filter { txTypeOf(it.data) == "expense" }
         .sumOf { it.data.optDouble("amount_idr", it.data.optDouble("amount", 0.0)) }
 
     // Burn Rate & MoM comparison (selalu dihitung dari bulan berjalan vs bulan lalu)
@@ -236,13 +236,13 @@ fun SummaryInteractiveDashboard(
     val prevYm = today.minusMonths(1).toString().take(7)
     val curMonthExp = remember(allTxs, curYm) {
         allTxs.filter {
-            cleanJsonStr(it.data, "tx_type") == "expense" &&
+            txTypeOf(it.data) == "expense" &&
                 cleanJsonStr(it.data, "occurred_at").ifEmpty { it.updatedAt }.startsWith(curYm)
         }.sumOf { it.data.optDouble("amount_idr", it.data.optDouble("amount", 0.0)) }
     }
     val prevMonthExp = remember(allTxs, prevYm) {
         allTxs.filter {
-            cleanJsonStr(it.data, "tx_type") == "expense" &&
+            txTypeOf(it.data) == "expense" &&
                 cleanJsonStr(it.data, "occurred_at").ifEmpty { it.updatedAt }.startsWith(prevYm)
         }.sumOf { it.data.optDouble("amount_idr", it.data.optDouble("amount", 0.0)) }
     }
@@ -258,7 +258,7 @@ fun SummaryInteractiveDashboard(
             val cur = cleanJsonStr(d, "currency").ifEmpty { "Rp" }
             val amtN = d.optDouble("amount", d.optDouble("amount_idr", 0.0))
             val amtI = d.optDouble("amount_idr", amtN)
-            val t = cleanJsonStr(d, "tx_type")
+            val t = txTypeOf(d)
             val (iN, eN, nI) = m[cur] ?: Triple(0.0, 0.0, 0.0)
             m[cur] = when (t) {
                 "income" -> Triple(iN + amtN, eN, nI + amtI)
@@ -309,7 +309,7 @@ fun SummaryInteractiveDashboard(
             "expense_cat", "income_cat" -> {
                 val targetType = if (datasetKey == "expense_cat") "expense" else "income"
                 val m = mutableMapOf<String, Pair<Double, Int>>()
-                filteredTxs.filter { cleanJsonStr(it.data, "tx_type") == targetType }.forEach { r ->
+                filteredTxs.filter { txTypeOf(it.data) == targetType }.forEach { r ->
                     val nm = cleanJsonStr(r.data, "category_name")
                         .ifEmpty { cleanJsonStr(r.data, "category") }
                         .ifEmpty { catById[r.data.optInt("category_id", -1)] ?: "Tanpa Kategori" }
@@ -323,7 +323,7 @@ fun SummaryInteractiveDashboard(
             "expense_tag", "income_tag" -> {
                 val targetType = if (datasetKey == "expense_tag") "expense" else "income"
                 val m = mutableMapOf<String, Pair<Double, Int>>()
-                filteredTxs.filter { cleanJsonStr(it.data, "tx_type") == targetType }.forEach { r ->
+                filteredTxs.filter { txTypeOf(it.data) == targetType }.forEach { r ->
                     val nm = cleanJsonStr(r.data, "tag")
                         .ifEmpty { cleanJsonStr(r.data, "event_tag") }
                         .ifEmpty { cleanJsonStr(r.data, "tags") }

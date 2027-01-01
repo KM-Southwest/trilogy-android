@@ -102,6 +102,7 @@ fun KeuanganSmartWrapTab(
                 RecentSwipeableTransactionsCard(repo, revision, privacyMode, onDataChanged)
             }
             1 -> {
+                KeuanganBehavioralFireSection(repo, revision, privacyMode, onDataChanged)
                 KeuanganYnabRulesSection(repo, revision, privacyMode, onDataChanged)
                 EmergencyFundAndWhatIfCard(repo, revision, privacyMode)
                 BudgetTemplatesCard(repo, onDataChanged)
@@ -115,6 +116,7 @@ fun KeuanganSmartWrapTab(
                 NoSpendDayChallengeCard(repo, revision)
             }
             else -> {
+                KeuanganQuantLabSection(repo, revision, privacyMode)
                 KeuanganPowerToolsSection(repo, revision, privacyMode, onDataChanged)
                 KeuanganWave6Section(repo, revision, privacyMode, onDataChanged)
                 SplitBillCard(repo, onDataChanged)
@@ -133,12 +135,12 @@ private fun FinancialWrapCard(repo: LocalRepository, revision: Int, privacy: Boo
             it.data.optString("occurred_at", it.updatedAt).startsWith(ym)
         }
     }
-    val inc = txs.filter { it.data.optString("tx_type") == "income" }.sumOf { it.data.optDouble("amount_idr", it.data.optDouble("amount", 0.0)) }
-    val exp = txs.filter { it.data.optString("tx_type") == "expense" }.sumOf { it.data.optDouble("amount_idr", it.data.optDouble("amount", 0.0)) }
+    val inc = txs.filter { txTypeOf(it.data) == "income" }.sumOf { it.data.optDouble("amount_idr", it.data.optDouble("amount", 0.0)) }
+    val exp = txs.filter { txTypeOf(it.data) == "expense" }.sumOf { it.data.optDouble("amount_idr", it.data.optDouble("amount", 0.0)) }
     val net = inc - exp
     val topCat = remember(txs) {
         val m = mutableMapOf<String, Double>()
-        txs.filter { it.data.optString("tx_type") == "expense" }.forEach {
+        txs.filter { txTypeOf(it.data) == "expense" }.forEach {
             val c = it.data.optString("category_name", "Lainnya").ifBlank { "Lainnya" }
             m[c] = (m[c] ?: 0.0) + it.data.optDouble("amount_idr", it.data.optDouble("amount", 0.0))
         }
@@ -204,7 +206,7 @@ private fun EmergencyFundAndWhatIfCard(repo: LocalRepository, revision: Int, pri
         var b = accounts.sumOf { it.data.optDouble("initial_balance", 0.0) }
         txs.forEach { r ->
             val amt = r.data.optDouble("amount_idr", r.data.optDouble("amount", 0.0))
-            when (r.data.optString("tx_type")) {
+            when (txTypeOf(r.data)) {
                 "income" -> b += amt
                 "expense" -> b -= amt
             }
@@ -213,7 +215,7 @@ private fun EmergencyFundAndWhatIfCard(repo: LocalRepository, revision: Int, pri
     }
     val curYm = today.toString().take(7)
     val curMonthExp = txs.filter {
-        it.data.optString("tx_type") == "expense" && it.data.optString("occurred_at").startsWith(curYm)
+        txTypeOf(it.data) == "expense" && it.data.optString("occurred_at").startsWith(curYm)
     }.sumOf { it.data.optDouble("amount_idr", it.data.optDouble("amount", 0.0)) }
     val estMonthlyExp = (curMonthExp / today.dayOfMonth.coerceAtLeast(1)) * today.lengthOfMonth()
     val targetEf = (estMonthlyExp * mult).coerceAtLeast(1.0)
@@ -266,7 +268,7 @@ private fun SubscriptionTrackerCard(repo: LocalRepository, revision: Int, privac
     val subs = remember(revision) {
         val existing = repo.list("keuangan", "recurring_rules").map { it.data.optString("title", it.data.optString("name", "")).lowercase() }.toSet()
         val grouped = mutableMapOf<String, MutableList<Pair<String, Double>>>()
-        repo.list("keuangan", "transactions").filter { it.data.optString("tx_type") == "expense" }.forEach { r ->
+        repo.list("keuangan", "transactions").filter { txTypeOf(it.data) == "expense" }.forEach { r ->
             val name = r.data.optString("item_name").ifBlank { r.data.optString("counterparty") }.trim()
             if (name.length >= 3) {
                 val ym = r.data.optString("occurred_at").take(7)
@@ -342,9 +344,18 @@ private fun SplitBillCard(repo: LocalRepository, onDataChanged: (String) -> Unit
                         repo.upsertLocalEdit(
                             "keuangan", "receivables", "rc-sb-${UUID.randomUUID().toString().take(8)}",
                             JSONObject()
-                                .put("borrower_name", fn).put("currency", "Rp").put("principal_amount", each)
-                                .put("total_receivable", each).put("remaining_amount", each).put("status", "Aktif")
-                                .put("notes", "Split bill: $nm").put("created_at", now)
+                                .put("borrower_name", fn)
+                                .put("currency", "Rp")
+                                .put("principal_amount", each)
+                                .put("interest_type", "none")
+                                .put("expected_total_amount", each)
+                                .put("initial_received_amount", 0.0)
+                                .put("total_receivable", each)
+                                .put("remaining_amount", each)
+                                .put("start_date", now.take(10))
+                                .put("status", "Aktif")
+                                .put("notes", "Split bill: $nm")
+                                .put("created_at", now)
                         )
                     }
                     title = ""; totalStr = ""; friendsStr = ""
@@ -384,7 +395,7 @@ private fun SmartReceiptPasteCard(repo: LocalRepository, onDataChanged: (String)
                     val m = Pattern.compile("(?:total|rp\\.?|idr)\\s*[:=]?\\s*([0-9][0-9.,]*)", Pattern.CASE_INSENSITIVE).matcher(raw)
                     var best = 0.0
                     while (m.find()) {
-                        val v = m.group(1)?.replace(".", "")?.replace(",", "")?.toDoubleOrNull() ?: 0.0
+                        val v = parseMoneyAmount(m.group(1).orEmpty())
                         if (v > best) best = v
                     }
                     if (best <= 0.0) {

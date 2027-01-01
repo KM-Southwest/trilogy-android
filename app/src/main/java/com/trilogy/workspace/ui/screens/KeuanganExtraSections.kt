@@ -286,9 +286,7 @@ fun DebtPayoffStrategyCard(repo: LocalRepository, revision: Int) {
     }
     val ordered = remember(activeDebts, mode) {
         if (mode == "snowball") {
-            activeDebts.sortedBy {
-                it.data.optDouble("remaining_amount", it.data.optDouble("principal_amount", 0.0))
-            }
+            activeDebts.sortedBy { debtRemainingOf(it.data) }
         } else {
             activeDebts.sortedByDescending {
                 it.data.optDouble("interest_rate", 0.0)
@@ -313,7 +311,7 @@ fun DebtPayoffStrategyCard(repo: LocalRepository, revision: Int) {
             } else {
                 ordered.forEachIndexed { idx, rec ->
                     val d = rec.data
-                    val rem = d.optDouble("remaining_amount", d.optDouble("principal_amount", 0.0))
+                    val rem = debtRemainingOf(d)
                     val rate = d.optDouble("interest_rate", 0.0)
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(
@@ -347,7 +345,7 @@ fun ReconcileAndDuplicatesCard(
         val found = mutableListOf<com.trilogy.workspace.data.LocalRecord>()
         txs.forEach { rec ->
             val d = rec.data
-            val key = "${d.optString("tx_type")}|${d.optDouble("amount", 0.0).toLong()}|${d.optString("item_name").trim().lowercase()}|${d.optString("occurred_at").take(10)}"
+            val key = "${txTypeOf(d)}|${d.optDouble("amount", 0.0).toLong()}|${d.optString("item_name").trim().lowercase()}|${d.optString("occurred_at").take(10)}"
             if (seen.containsKey(key)) found.add(rec) else seen[key] = rec.syncId
         }
         found

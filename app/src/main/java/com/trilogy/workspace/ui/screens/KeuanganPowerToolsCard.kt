@@ -127,7 +127,7 @@ private fun CashflowProjectionCard(repo: LocalRepository, revision: Int, privacy
         var bal = repo.list("keuangan", "accounts").sumOf { it.data.optDouble("initial_balance", 0.0) }
         repo.list("keuangan", "transactions").forEach { r ->
             val amt = r.data.optDouble("amount_idr", r.data.optDouble("amount", 0.0))
-            when (r.data.optString("tx_type")) {
+            when (txTypeOf(r.data)) {
                 "income" -> bal += amt
                 "expense" -> bal -= amt
             }
@@ -135,7 +135,7 @@ private fun CashflowProjectionCard(repo: LocalRepository, revision: Int, privacy
         val upcoming = repo.list("keuangan", "recurring_rules")
             .sumOf { r ->
                 val a = r.data.optDouble("amount", 0.0)
-                if (r.data.optString("tx_type") == "income") a else -a
+                if (txTypeOf(r.data) == "income") a else -a
             }
         val projected = bal + upcoming
         Triple(bal, upcoming, projected)
@@ -234,9 +234,30 @@ fun SinkingFundsZakatThrCard(repo: LocalRepository, revision: Int, privacyMode: 
                 }) { Text("Alokasi", fontSize = 10.sp) }
             }
             OutlinedButton(onClick = {
-                val liq = repo.list("keuangan", "accounts").sumOf { it.data.optDouble("initial_balance", 0.0) }
+                var liq = repo.list("keuangan", "accounts").sumOf { it.data.optDouble("initial_balance", 0.0) }
+                repo.list("keuangan", "transactions").forEach { r ->
+                    val amt = r.data.optDouble("amount_idr", r.data.optDouble("amount", 0.0))
+                    when (txTypeOf(r.data)) {
+                        "income" -> liq += amt
+                        "expense" -> liq -= amt
+                    }
+                }
+                val inv = repo.list("keuangan", "investments").sumOf {
+                    it.data.optDouble("quantity", 1.0) * it.data.optDouble("current_price", 0.0)
+                }
+                val recv = repo.list("keuangan", "receivables")
+                    .filter { it.data.optString("status", "Aktif") != "Lunas" }
+                    .sumOf { recvRemainingOf(it.data) }
+                val debt = repo.list("keuangan", "debts")
+                    .filter { it.data.optString("status", "Aktif") != "Lunas" }
+                    .sumOf { debtRemainingOf(it.data) }
+                val netWealth = (liq + inv + recv - debt).coerceAtLeast(0.0)
                 val nisab = 85.0 * 1_500_000.0
-                calcMsg = if (liq >= nisab) "Zakat Mal 2,5%: ${fmtRpA5(liq * 0.025)}" else "Belum nisab (85g emas ≈ ${fmtRpA5(nisab)})."
+                calcMsg = if (netWealth >= nisab) {
+                    "Zakat Mal 2,5% (${fmtRpA5(netWealth)}): ${fmtRpA5(netWealth * 0.025)}"
+                } else {
+                    "Harta bersih ${fmtRpA5(netWealth)} — belum mencapai nisab (85g emas ≈ ${fmtRpA5(nisab)})."
+                }
             }) { Text("Hitung Zakat Mal (2,5%)", fontSize = 10.sp) }
             if (calcMsg.isNotEmpty()) Text(calcMsg, fontSize = 11.sp, color = KeuanganOledTokens.GainSoft)
         }

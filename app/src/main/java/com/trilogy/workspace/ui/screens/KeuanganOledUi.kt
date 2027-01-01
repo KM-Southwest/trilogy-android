@@ -88,6 +88,66 @@ private fun fmtRpOled(amount: Double, privacy: Boolean, signed: Boolean = false)
     return "${prefix}Rp ${nf.format(abs(safe))}"
 }
 
+/**
+ * Parser nominal uang yang aman untuk format Indonesia (`50.000,00` / `50.000`)
+ * maupun internasional (`50,000.00` / `50000.5`), agar desimal sen tidak membengkak 100x.
+ */
+fun parseMoneyAmount(raw: String): Double {
+    var s = raw.trim()
+        .replace(Regex("(?i)(rp\\.?|idr|usd|eur|sgd|jpy|myr)"), "")
+        .replace(" ", "")
+    if (s.isEmpty()) return 0.0
+    val hasDot = '.' in s
+    val hasComma = ',' in s
+    s = when {
+        hasDot && hasComma -> {
+            if (s.lastIndexOf(',') > s.lastIndexOf('.')) {
+                s.replace(".", "").replace(",", ".")
+            } else {
+                s.replace(",", "")
+            }
+        }
+        hasComma -> {
+            val parts = s.split(",")
+            if (parts.size == 2 && parts[1].length in 1..2) s.replace(",", ".")
+            else s.replace(",", "")
+        }
+        hasDot -> {
+            val parts = s.split(".")
+            if (parts.size == 2 && parts[1].length in 1..2) s
+            else s.replace(".", "")
+        }
+        else -> s
+    }
+    return s.toDoubleOrNull()?.takeIf { it.isFinite() } ?: 0.0
+}
+
+/** Shared schema-safe helpers for PC <-> Android sync compatibility. */
+fun txTypeOf(d: JSONObject): String =
+    d.optString("tx_type", d.optString("type", "")).trim().lowercase()
+
+fun debtRemainingOf(d: JSONObject): Double {
+    if (d.has("remaining_amount")) {
+        val v = d.optDouble("remaining_amount", 0.0)
+        if (v.isFinite() && v > 0.0) return v
+    }
+    val inst = d.optDouble("installment_amount", 0.0)
+    val periods = d.optInt("total_periods", 1).coerceAtLeast(1)
+    val paid = d.optDouble("initial_paid_amount", 0.0)
+    if (inst > 0.0) return (inst * periods - paid).coerceAtLeast(0.0)
+    return d.optDouble("principal_amount", d.optDouble("principal_received", 0.0)).coerceAtLeast(0.0)
+}
+
+fun recvRemainingOf(d: JSONObject): Double {
+    if (d.has("remaining_amount")) {
+        val v = d.optDouble("remaining_amount", 0.0)
+        if (v.isFinite() && v > 0.0) return v
+    }
+    val exp = d.optDouble("expected_total_amount", d.optDouble("principal_amount", 0.0))
+    val rec = d.optDouble("initial_received_amount", 0.0)
+    return (exp - rec).coerceAtLeast(0.0)
+}
+
 /** Indikator sinkronisasi & offline-safe badge di header. */
 @Composable
 fun SyncStatusBadge(dirtyCount: Int) {
@@ -126,7 +186,7 @@ fun FinanceVerdictCard(
             val d = rec.data
             val amt = d.optDouble("amount_idr", d.optDouble("amount", 0.0))
             val ymd = d.optString("occurred_at", rec.updatedAt).take(10)
-            val delta = when (d.optString("tx_type", d.optString("type", ""))) {
+            val delta = when (txTypeOf(d)) {
                 "income" -> amt
                 "expense" -> -amt
                 else -> 0.0
@@ -159,7 +219,7 @@ fun FinanceVerdictCard(
         var todayExp = 0.0
         txs.forEach { rec ->
             val d = rec.data
-            val t = d.optString("tx_type", d.optString("type", ""))
+            val t = txTypeOf(d)
             val amt = d.optDouble("amount_idr", d.optDouble("amount", 0.0))
             val dt = d.optString("occurred_at", rec.updatedAt)
             when (t) {
@@ -173,9 +233,9 @@ fun FinanceVerdictCard(
         }
         val invVal = invs.sumOf { it.data.optDouble("quantity", 1.0) * it.data.optDouble("current_price", 0.0) }
         val recvVal = recvs.filter { it.data.optString("status", "Aktif") != "Lunas" }
-            .sumOf { it.data.optDouble("principal_amount", 0.0) }
+            .sumOf { recvRemainingOf(it.data) }
         val debtVal = debts.filter { it.data.optString("status", "Aktif") != "Lunas" }
-            .sumOf { it.data.optDouble("remaining_amount", it.data.optDouble("principal_amount", 0.0)) }
+            .sumOf { debtRemainingOf(it.data) }
         val netWorth = (liquid + invVal + recvVal) - debtVal
 
         val snapLim = snaps.firstOrNull { it.data.optString("date_ymd") == todayStr }
@@ -417,7 +477,7 @@ fun QuickAddTransactionSheet(
                 ) { Text("Batal") }
                 Button(
                     onClick = {
-                        val amt = amountStr.replace(".", "").replace(",", "").toDoubleOrNull() ?: 0.0
+                        val amt = parseMoneyAmount(amountStr)
                         if (amt <= 0.0) return@Button
                         val now = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
                         val nm = itemName.trim().ifBlank { if (txType == "income") "Pemasukan" else "Pengeluaran" }
@@ -536,7 +596,7 @@ fun SwipeableTxRowCard(
             }
         }
     ) {
-        val isInc = d.optString("tx_type") == "income"
+        val isInc = txTypeOf(d) == "income"
         val amt = d.optDouble("amount_idr", d.optDouble("amount", 0.0))
         Surface(
             modifier = Modifier.fillMaxWidth(),
@@ -572,11 +632,11 @@ fun AnnualRecapCard(repo: LocalRepository, revision: Int, privacyMode: Boolean) 
     val yr = remember { LocalDate.now().year.toString() }
     val stats = remember(revision, yr) {
         val txs = repo.list("keuangan", "transactions").filter { it.data.optString("occurred_at", it.updatedAt).startsWith(yr) }
-        val inc = txs.filter { it.data.optString("tx_type") == "income" }.sumOf { it.data.optDouble("amount_idr", it.data.optDouble("amount", 0.0)) }
-        val exp = txs.filter { it.data.optString("tx_type") == "expense" }.sumOf { it.data.optDouble("amount_idr", it.data.optDouble("amount", 0.0)) }
+        val inc = txs.filter { txTypeOf(it.data) == "income" }.sumOf { it.data.optDouble("amount_idr", it.data.optDouble("amount", 0.0)) }
+        val exp = txs.filter { txTypeOf(it.data) == "expense" }.sumOf { it.data.optDouble("amount_idr", it.data.optDouble("amount", 0.0)) }
         val zakat = txs.filter {
             val c = it.data.optString("category_name", "").lowercase()
-            it.data.optString("tx_type") == "expense" && (c.contains("zakat") || c.contains("donasi") || c.contains("sedekah"))
+            txTypeOf(it.data) == "expense" && (c.contains("zakat") || c.contains("donasi") || c.contains("sedekah"))
         }.sumOf { it.data.optDouble("amount_idr", it.data.optDouble("amount", 0.0)) }
         Triple(inc, exp, zakat)
     }

@@ -147,7 +147,7 @@ fun NaturalSpendInsightsCard(repo: LocalRepository, revision: Int) {
         val prevMap = mutableMapOf<String, Double>()
 
         repo.list("keuangan", "transactions")
-            .filter { it.data.optString("tx_type") == "expense" }
+            .filter { txTypeOf(it.data) == "expense" }
             .forEach { rec ->
                 val ymd = rec.data.optString("occurred_at", rec.updatedAt).take(10)
                 val cat = rec.data.optString("category_name", "Lainnya").ifBlank { "Lainnya" }
