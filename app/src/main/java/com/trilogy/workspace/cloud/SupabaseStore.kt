@@ -66,7 +66,7 @@ class SecureStore(context: Context) {
         set(v) = prefs.edit().putString("app_mode", v).apply()
 
     var syncLockedNotebooks: Boolean
-        get() = prefs.getBoolean("sync_locked_notebooks", true)
+        get() = prefs.getBoolean("sync_locked_notebooks", false)
         set(v) = prefs.edit().putBoolean("sync_locked_notebooks", v).apply()
 
     var lastSyncAt: String

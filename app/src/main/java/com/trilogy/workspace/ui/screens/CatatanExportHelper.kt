@@ -45,12 +45,51 @@ object CatatanExportHelper {
     private fun safeName(title: String): String =
         title.replace(Regex("[^a-zA-Z0-9_-]+"), "_").take(32).ifBlank { "Catatan" }
 
-    fun exportHtml(context: Context, title: String, body: String): Result<String> {
-        val escTitle = title.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-        val escBody = body.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\n", "<br/>")
+    fun exportHtml(
+        context: Context,
+        title: String,
+        body: String,
+        blocks: List<LocalRecord> = emptyList()
+    ): Result<String> {
+        fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        val escTitle = esc(title)
+        val escBody = esc(body).replace("\n", "<br/>")
+        val blocksHtml = buildString {
+            blocks.forEach { b ->
+                val (kind, raw) = CatatanBlockAdapter.extractBlockEffectiveTypeAndContent(b.data)
+                when (kind) {
+                    "table" -> {
+                        val parsed = try { JSONObject(raw) } catch (_: Exception) { null }
+                        val cellsArr = parsed?.optJSONArray("cells")
+                        if (cellsArr != null && cellsArr.length() > 0) {
+                            val grid = mutableListOf<List<String>>()
+                            for (r in 0 until cellsArr.length()) {
+                                val rArr = cellsArr.optJSONArray(r) ?: continue
+                                grid.add(List(rArr.length()) { c -> rArr.optString(c, "") })
+                            }
+                            append("<table style='border-collapse:collapse;margin:14px 0;width:100%;'>")
+                            grid.forEachIndexed { rIdx, row ->
+                                append("<tr>")
+                                row.forEach { cell ->
+                                    val disp = if (cell.trim().startsWith("=")) CatatanFormulaEngine.evaluateCellDisplay(cell, grid) else cell
+                                    val tag = if (rIdx == 0) "th" else "td"
+                                    val bg = if (rIdx == 0) "background:#2a1922;" else ""
+                                    append("<$tag style='border:1px solid #444;padding:6px;$bg'>${esc(disp)}</$tag>")
+                                }
+                                append("</tr>")
+                            }
+                            append("</table>")
+                        }
+                    }
+                    "callout" -> append("<blockquote style='border-left:4px solid #FACC15;padding:8px 12px;background:#1e161f;'>${esc(raw).replace("\n", "<br/>")}</blockquote>")
+                    "code" -> append("<pre style='background:#0c0a0d;padding:10px;border-radius:6px;overflow-x:auto;'><code>${esc(raw)}</code></pre>")
+                    "pdf_note" -> append("<div style='padding:8px;border:1px solid #555;border-radius:6px;margin:8px 0;'>${esc(raw).replace("\n", "<br/>")}</div>")
+                }
+            }
+        }
         val html = "<!DOCTYPE html><html lang=\"id\"><head><meta charset=\"utf-8\"/><title>$escTitle</title>" +
             "<style>body{font-family:sans-serif;max-width:760px;margin:24px auto;padding:16px;line-height:1.6;background:#120E14;color:#F4EEF1;}</style>" +
-            "</head><body><h1>$escTitle</h1><div>$escBody</div></body></html>"
+            "</head><body><h1>$escTitle</h1><div>$escBody</div>$blocksHtml</body></html>"
         return saveToDownloads(context, "Trilogy_${safeName(title)}_${LocalDate.now()}.html", "text/html", html.toByteArray(Charsets.UTF_8))
     }
 
@@ -195,6 +234,10 @@ object CatatanExportHelper {
     ): Result<Int> {
         return try {
             val root = JSONObject(rawJson)
+            val fmt = root.optString("format", "")
+            if (fmt != "trilogy_notebook_v1") {
+                return Result.failure(IllegalArgumentException("Format file bukan backup notebook Trilogy (trilogy_notebook_v1)."))
+            }
             var count = 0
             root.optJSONObject("notebook")?.let { nb ->
                 val sid = nb.optString("sync_id", "").ifBlank { "nb-${java.util.UUID.randomUUID().toString().take(10)}" }
@@ -257,18 +300,35 @@ object CatatanExportHelper {
             c.drawLine(40f, y, 555f, y, linePaint)
             y += 20f
 
+            fun drawWrappedText(rawLine: String, paint: Paint, lineH: Float) {
+                val maxWidth = 515f
+                if (rawLine.isEmpty()) {
+                    newPageIfNeeded(lineH)
+                    y += lineH
+                    return
+                }
+                var start = 0
+                while (start < rawLine.length) {
+                    val count = paint.breakText(rawLine, start, rawLine.length, true, maxWidth, null)
+                        .coerceAtLeast(1)
+                    var end = start + count
+                    if (end < rawLine.length) {
+                        val lastSpace = rawLine.lastIndexOf(' ', end - 1)
+                        if (lastSpace > start) end = lastSpace
+                    }
+                    val seg = rawLine.substring(start, end).trimEnd()
+                    newPageIfNeeded(lineH)
+                    c.drawText(seg, 40f, y, paint)
+                    y += lineH
+                    start = if (end < rawLine.length && rawLine[end] == ' ') end + 1 else end
+                }
+            }
+
             body.split("\n").forEach { rawLine ->
                 if (rawLine.trimStart().startsWith("# ")) {
-                    newPageIfNeeded(22f)
-                    c.drawText(rawLine.trimStart().removePrefix("# "), 40f, y, h1Paint)
-                    y += 20f
+                    drawWrappedText(rawLine.trimStart().removePrefix("# "), h1Paint, 20f)
                 } else {
-                    val chunks = if (rawLine.isEmpty()) listOf("") else rawLine.chunked(82)
-                    chunks.forEach { chunk ->
-                        newPageIfNeeded(16f)
-                        c.drawText(chunk, 40f, y, textPaint)
-                        y += 15f
-                    }
+                    drawWrappedText(rawLine, textPaint, 15f)
                 }
             }
 
@@ -338,24 +398,46 @@ object CatatanExportHelper {
                                 val o = arr.optJSONObject(i) ?: continue
                                 val pts = o.optJSONArray("points") ?: continue
                                 if (pts.length() < 2) continue
+                                val tool = o.optString("tool", "pen")
                                 val colStr = o.optString("color", "#7E1E3A")
                                 val strokeCol = try { Color.parseColor(colStr) } catch (_: Exception) { Color.parseColor("#7E1E3A") }
+                                val alphaF = o.optDouble("alpha", 1.0).toFloat().coerceIn(0.05f, 1f)
                                 val strokePaint = Paint().apply {
                                     color = strokeCol
+                                    alpha = (alphaF * 255).toInt()
                                     strokeWidth = (o.optDouble("width", 4.0).toFloat() * scale).coerceAtLeast(1.2f)
                                     style = Paint.Style.STROKE
                                     strokeCap = Paint.Cap.ROUND
                                     strokeJoin = Paint.Join.ROUND
                                     isAntiAlias = true
                                 }
-                                val path = Path()
                                 val p0 = pts.optJSONArray(0) ?: continue
-                                path.moveTo(48f + p0.optDouble(0).toFloat() * scale, y + 8f + p0.optDouble(1).toFloat() * scale)
-                                for (j in 1 until pts.length()) {
-                                    val pj = pts.optJSONArray(j) ?: continue
-                                    path.lineTo(48f + pj.optDouble(0).toFloat() * scale, y + 8f + pj.optDouble(1).toFloat() * scale)
+                                val pLast = pts.optJSONArray(pts.length() - 1) ?: continue
+                                val x0 = 48f + p0.optDouble(0).toFloat() * scale
+                                val y0 = y + 8f + p0.optDouble(1).toFloat() * scale
+                                val x1 = 48f + pLast.optDouble(0).toFloat() * scale
+                                val y1 = y + 8f + pLast.optDouble(1).toFloat() * scale
+                                when (tool) {
+                                    "line" -> c.drawLine(x0, y0, x1, y1, strokePaint)
+                                    "rect" -> c.drawRect(minOf(x0, x1), minOf(y0, y1), maxOf(x0, x1), maxOf(y0, y1), strokePaint)
+                                    "circle" -> c.drawOval(minOf(x0, x1), minOf(y0, y1), maxOf(x0, x1), maxOf(y0, y1), strokePaint)
+                                    "arrow" -> {
+                                        c.drawLine(x0, y0, x1, y1, strokePaint)
+                                        val ang = kotlin.math.atan2((y1 - y0).toDouble(), (x1 - x0).toDouble())
+                                        val hl = (10f * scale).coerceAtLeast(5f)
+                                        c.drawLine(x1, y1, (x1 - hl * kotlin.math.cos(ang - 0.5)).toFloat(), (y1 - hl * kotlin.math.sin(ang - 0.5)).toFloat(), strokePaint)
+                                        c.drawLine(x1, y1, (x1 - hl * kotlin.math.cos(ang + 0.5)).toFloat(), (y1 - hl * kotlin.math.sin(ang + 0.5)).toFloat(), strokePaint)
+                                    }
+                                    else -> {
+                                        val path = Path()
+                                        path.moveTo(x0, y0)
+                                        for (j in 1 until pts.length()) {
+                                            val pj = pts.optJSONArray(j) ?: continue
+                                            path.lineTo(48f + pj.optDouble(0).toFloat() * scale, y + 8f + pj.optDouble(1).toFloat() * scale)
+                                        }
+                                        c.drawPath(path, strokePaint)
+                                    }
                                 }
-                                c.drawPath(path, strokePaint)
                             }
                             y += boxH + 6f
                         }

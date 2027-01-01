@@ -12,9 +12,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Text
@@ -48,6 +50,7 @@ import kotlin.math.sin
 fun KnowledgeGraphDialog(
     pages: List<LocalRecord>,
     notebooks: List<LocalRecord> = emptyList(),
+    noteToNbMap: Map<String, String> = emptyMap(),
     onDismiss: () -> Unit,
     onSelectPage: (LocalRecord) -> Unit,
 ) {
@@ -60,9 +63,12 @@ fun KnowledgeGraphDialog(
         panOffset += panChange
     }
 
-    val filteredPages = remember(pages, selectedNbUid) {
+    val filteredPages = remember(pages, selectedNbUid, noteToNbMap) {
         if (selectedNbUid == "ALL") pages else pages.filter {
-            it.data.optString("notebook_uid", "") == selectedNbUid
+            val rawNb = it.data.optString("notebook_uid", "")
+            val resolvedNb = if (rawNb.isNotBlank() && rawNb != "null") rawNb
+            else noteToNbMap[it.data.optString("note_uid", "")].orEmpty()
+            resolvedNb == selectedNbUid
         }
     }
     val visiblePages = remember(filteredPages) { filteredPages.take(24) }
@@ -74,7 +80,8 @@ fun KnowledgeGraphDialog(
         }.toMap()
         val list = mutableListOf<Pair<Int, Int>>()
         visiblePages.forEachIndexed { i, rec ->
-            val body = rec.data.optString("content_text", rec.data.optString("content", ""))
+            val raw = rec.data.optString("content_text", rec.data.optString("content", ""))
+            val body = CatatanBlockAdapter.stripHtmlPreserveChecklist(raw)
             linkRegex.findAll(body).forEach { m ->
                 val target = idxByTitle[m.groupValues[1].trim().lowercase()]
                 if (target != null && target != i) list.add(i to target)
@@ -226,8 +233,11 @@ fun KnowledgeGraphDialog(
                     }
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    visiblePages.take(6).forEach { rec ->
+                Column(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 150.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    visiblePages.forEach { rec ->
                         val active = focusedPage?.syncId == rec.syncId
                         Row(
                             modifier = Modifier

@@ -147,6 +147,7 @@ class SupabaseClient(private val store: SecureStore) {
         try {
             var errors = 0
             var totalPushed = 0
+            var maxServerUpdatedAt = store.lastSyncIso
             val counts = mutableMapOf("planer" to 0, "keuangan" to 0, "catatan" to 0)
             for (mod in listOf("planer", "keuangan", "catatan")) {
                 // 1. Push dirty local edits in batches of 100
@@ -236,13 +237,18 @@ class SupabaseClient(private val store: SecureStore) {
                         }
                     }.awaitAll().flatten()
                 }
-                decodedList.forEach { repo.upsert(it, persist = false) }
+                decodedList.forEach { rec ->
+                    if (rec.updatedAt.isNotBlank() && rec.updatedAt > maxServerUpdatedAt) {
+                        maxServerUpdatedAt = rec.updatedAt
+                    }
+                    repo.upsert(rec, persist = false)
+                }
                 errors += errCounter.get()
                 counts[mod] = decodedList.size
             }
             repo.save()
-            if (errors == 0) {
-                store.lastSyncIso = java.time.Instant.now().toString()
+            if (errors == 0 && maxServerUpdatedAt.isNotBlank()) {
+                store.lastSyncIso = maxServerUpdatedAt
             }
             Result.success(
                 SyncSummary(

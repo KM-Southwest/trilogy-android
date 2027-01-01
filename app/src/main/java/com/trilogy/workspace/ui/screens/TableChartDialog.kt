@@ -185,8 +185,7 @@ private fun extractChartSeries(tableJson: String): List<Pair<String, Double>> {
         val label = row.getOrNull(0)?.trim() ?: "Baris $r"
         val rawNum = row.drop(1).firstOrNull { it.isNotBlank() } ?: continue
         val evaluated = if (rawNum.trim().startsWith("=")) CatatanFormulaEngine.evaluateCellDisplay(rawNum, grid) else rawNum
-        val cleaned = evaluated.replace("Rp", "", ignoreCase = true).replace(".", "").replace(",", ".").trim()
-        val num = cleaned.toDoubleOrNull() ?: continue
+        val num = CatatanFormulaEngine.parseSmartNumber(evaluated) ?: continue
         out.add(label to num)
     }
     return out

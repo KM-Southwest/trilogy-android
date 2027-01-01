@@ -38,6 +38,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -80,6 +81,7 @@ fun PdfViewerDialog(
 
     var pfdHolder by remember { mutableStateOf<ParcelFileDescriptor?>(null) }
     var rendererHolder by remember { mutableStateOf<PdfRenderer?>(null) }
+    val strokesByPage = remember { mutableStateMapOf<Int, List<List<Offset>>>() }
     val overlayStrokes = remember { mutableStateListOf<List<Offset>>() }
     val redoStrokes = remember { mutableStateListOf<List<Offset>>() }
     var bookmarkedPages by remember { mutableStateOf(setOf<Int>()) }
@@ -90,6 +92,10 @@ fun PdfViewerDialog(
         val r = rendererHolder ?: return
         if (idx < 0 || idx >= r.pageCount) return
         try {
+            // Simpan goresan halaman lama & muat goresan halaman tujuan agar tidak bocor antar halaman
+            if (renderedBitmap != null) {
+                strokesByPage[pageIndex] = overlayStrokes.toList()
+            }
             val page = r.openPage(idx)
             val width = 1080
             val height = (page.height * (width.toFloat() / page.width.coerceAtLeast(1))).toInt().coerceAtLeast(1)
@@ -97,7 +103,15 @@ fun PdfViewerDialog(
             bmp.eraseColor(android.graphics.Color.WHITE)
             page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
             page.close()
+            val oldBmp = renderedBitmap
             renderedBitmap = bmp
+            if (oldBmp != null && oldBmp !== bmp && !oldBmp.isRecycled) {
+                oldBmp.recycle()
+            }
+            overlayStrokes.clear()
+            strokesByPage[idx]?.let { overlayStrokes.addAll(it) }
+            redoStrokes.clear()
+            activeStroke = emptyList()
             pageIndex = idx
             errorMsg = ""
         } catch (e: Exception) {
@@ -119,6 +133,12 @@ fun PdfViewerDialog(
                     rendererHolder = renderer
                     pdfUri = uri
                     pageCount = renderer.pageCount
+                    // Reset state anotasi & bookmark dari dokumen PDF sebelumnya
+                    strokesByPage.clear()
+                    overlayStrokes.clear()
+                    redoStrokes.clear()
+                    activeStroke = emptyList()
+                    bookmarkedPages = emptySet()
                     renderPage(0)
                 }
             } catch (e: Exception) {
@@ -130,6 +150,8 @@ fun PdfViewerDialog(
     DisposableEffect(Unit) {
         onDispose {
             try {
+                renderedBitmap?.let { if (!it.isRecycled) it.recycle() }
+                renderedBitmap = null
                 rendererHolder?.close()
                 pfdHolder?.close()
             } catch (_: Exception) {
@@ -312,7 +334,15 @@ fun PdfViewerDialog(
                                 overlayStrokes.forEach { stroke ->
                                     val sArr = JSONArray()
                                     stroke.forEach { pt -> sArr.put(JSONArray().put(pt.x).put(pt.y)) }
-                                    inkArr.put(JSONObject().put("page", pageIndex + 1).put("points", sArr))
+                                    inkArr.put(
+                                        JSONObject()
+                                            .put("page", pageIndex + 1)
+                                            .put("tool", "highlighter")
+                                            .put("color", "#FACC15")
+                                            .put("width", 18.0)
+                                            .put("alpha", 0.53)
+                                            .put("points", sArr)
+                                    )
                                 }
                                 onSaveAnnotation(
                                     name,

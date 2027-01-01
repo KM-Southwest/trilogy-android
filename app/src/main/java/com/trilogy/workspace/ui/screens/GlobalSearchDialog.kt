@@ -141,7 +141,6 @@ fun GlobalSearchDialog(
                     .put("notes", note)
                     .put("account_name", "Belum Ditentukan")
                     .put("occurred_at", LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")))
-                    .put("tx_datetime", LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")))
                     .put("updated_at", nowIso)
                 repo.upsertLocalEdit("keuangan", "transactions", sid, data)
                 Toast.makeText(context, "Transaksi dicatat: ${if (isIncome) "+" else "-"}Rp $amount", Toast.LENGTH_SHORT).show()
@@ -205,15 +204,55 @@ fun GlobalSearchDialog(
                 val parts = raw.split("|", limit = 2)
                 val title = parts[0].trim().ifBlank { "Catatan Cepat" }
                 val body = if (parts.size > 1) parts[1].trim() else ""
-                val sid = "page_${UUID.randomUUID().toString().take(8)}"
+                val nbs = repo.list("catatan", "notebooks")
+                val inboxNb = nbs.firstOrNull {
+                    it.data.optString("title", it.data.optString("name", "")).equals("Inbox", true)
+                } ?: run {
+                    val nbId = "nb-inbox"
+                    val nbObj = JSONObject()
+                        .put("uid", nbId)
+                        .put("title", "Inbox")
+                        .put("name", "Inbox")
+                        .put("is_locked", 0)
+                        .put("updated_at", nowIso)
+                    repo.upsertLocalEdit("catatan", "notebooks", nbId, nbObj)
+                    com.trilogy.workspace.data.LocalRecord("catatan", "notebooks", nbId, nbObj, nowIso, true)
+                }
+                val notesList = repo.list("catatan", "notes")
+                val inboxNote = notesList.firstOrNull {
+                    it.data.optString("notebook_uid", "") == inboxNb.syncId &&
+                        it.data.optString("title", "").equals("Quick Notes", true)
+                } ?: run {
+                    val nId = "note-inbox-quick"
+                    val nObj = JSONObject()
+                        .put("uid", nId)
+                        .put("title", "Quick Notes")
+                        .put("notebook_uid", inboxNb.syncId)
+                        .put("updated_at", nowIso)
+                    repo.upsertLocalEdit("catatan", "notes", nId, nObj)
+                    com.trilogy.workspace.data.LocalRecord("catatan", "notes", nId, nObj, nowIso, true)
+                }
+                val sid = "page-${UUID.randomUUID().toString().take(12)}"
                 val data = JSONObject()
+                    .put("uid", sid)
                     .put("title", title)
                     .put("content_text", body)
                     .put("content", body)
-                    .put("notebook_is_locked", false)
+                    .put("note_uid", inboxNote.syncId)
+                    .put("notebook_uid", inboxNb.syncId)
+                    .put("status", "Draft")
                     .put("updated_at", nowIso)
                 repo.upsertLocalEdit("catatan", "pages", sid, data)
-                Toast.makeText(context, "Catatan dibuat: $title", Toast.LENGTH_SHORT).show()
+                if (body.isNotBlank()) {
+                    val bid = "mob-body-$sid"
+                    val pbObj = JSONObject()
+                        .put("uid", bid)
+                        .put("page_uid", sid)
+                        .put("updated_at", nowIso)
+                    CatatanBlockAdapter.applyDualSchemaToBlock(pbObj, "plain", body, 0)
+                    repo.upsertLocalEdit("catatan", "page_blocks", bid, pbObj)
+                }
+                Toast.makeText(context, "Catatan disimpan ke Inbox: $title", Toast.LENGTH_SHORT).show()
                 onDataChanged()
                 onSelectModule("catatan")
                 onDismiss()
@@ -252,15 +291,25 @@ fun GlobalSearchDialog(
                     )
                 }
             }
+            val lockedNbIds = repo.list("catatan", "notebooks").filter { nb ->
+                val v = nb.data.opt("is_locked")
+                v == true || v == 1 || v == "1" || v.toString().equals("true", ignoreCase = true)
+            }.map { it.syncId }.toSet()
+            val noteToNb = repo.list("catatan", "notes").associate {
+                it.syncId to it.data.optString("notebook_uid", "")
+            }
             repo.list("catatan", "pages").forEach { r ->
-                val locked = r.data.opt("notebook_is_locked")
-                val isLocked = when (locked) {
-                    is Boolean -> locked
-                    is Number -> locked.toInt() != 0
-                    is String -> locked == "1" || locked.equals("true", ignoreCase = true)
+                val rawNbUid = r.data.optString("notebook_uid", "")
+                val nbUid = if (rawNbUid.isNotBlank() && rawNbUid != "null") rawNbUid
+                else noteToNb[r.data.optString("note_uid", "")].orEmpty()
+                val lockedFlag = r.data.opt("notebook_is_locked")
+                val isFlagLocked = when (lockedFlag) {
+                    is Boolean -> lockedFlag
+                    is Number -> lockedFlag.toInt() != 0
+                    is String -> lockedFlag == "1" || lockedFlag.equals("true", ignoreCase = true)
                     else -> false
                 }
-                if (!isLocked) {
+                if (!isFlagLocked && nbUid !in lockedNbIds) {
                     val title = r.data.optString("title", "")
                     val body = r.data.optString("content_text", r.data.optString("content", ""))
                     if (title.lowercase().contains(q) || body.lowercase().contains(q)) {

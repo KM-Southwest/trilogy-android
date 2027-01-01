@@ -190,6 +190,7 @@ fun InkCanvasDialog(
     val strokes = remember(initialJson) { mutableStateListOf<InkStroke>().apply { addAll(parseInkStrokesJson(initialJson)) } }
     val redoStack = remember(initialJson) { mutableStateListOf<InkStroke>() }
     var currentPoints by remember { mutableStateOf<List<Offset>>(emptyList()) }
+    var currentPressureWidth by remember { mutableFloatStateOf(5f) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -313,11 +314,13 @@ fun InkCanvasDialog(
                                             strokes.removeAll { strokeHit(it, change.position, 26f) }
                                         } else if (activeTool in setOf(InkTool.LINE, InkTool.RECT, InkTool.CIRCLE, InkTool.ARROW)) {
                                             currentPoints = listOf(currentPoints.firstOrNull() ?: change.position, change.position)
+                                            currentPressureWidth = brushWidth
                                         } else {
                                             currentPoints = currentPoints + change.position
-                                            // Stylus pressure feedback: slight dynamic width scaling if supported
-                                            if (change.pressure > 0.05f && activeTool == InkTool.PEN) {
-                                                // pressure is read natively on stylus/S-Pen
+                                            currentPressureWidth = if (activeTool == InkTool.PEN && change.pressure > 0.05f) {
+                                                (brushWidth * (0.6f + change.pressure.coerceIn(0f, 1.5f) * 0.8f))
+                                            } else {
+                                                brushWidth
                                             }
                                         }
                                     },
@@ -328,7 +331,7 @@ fun InkCanvasDialog(
                                                 InkStroke(
                                                     tool = activeTool.key,
                                                     color = selectedColor,
-                                                    width = if (isHl) brushWidth * 2.6f else brushWidth,
+                                                    width = if (isHl) brushWidth * 2.6f else currentPressureWidth,
                                                     alpha = if (isHl) 0.38f else 1f,
                                                     points = currentPoints
                                                 )

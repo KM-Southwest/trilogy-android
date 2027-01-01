@@ -75,14 +75,11 @@ fun ReaderModeDialog(
     var idx by remember(pages.size, startIndex) { mutableIntStateOf(startIndex.coerceIn(0, pages.lastIndex)) }
     var fontSp by remember { mutableFloatStateOf(14f) }
     val page = pages[idx]
-    val title = page.data.optString("title", "Halaman")
-    val body = page.data.optString("content_text", page.data.optString("content", ""))
-        .replace(Regex("(?i)<br\\s*/?>"), "\n")
-        .replace(Regex("(?i)</p>|</div>|</li>"), "\n")
-        .replace(Regex("<[^>]+>"), "")
-        .replace("&nbsp;", " ")
-        .trim()
     val pageBlocks = blocksByPage[page.syncId].orEmpty()
+    val title = page.data.optString("title", "Halaman")
+    val body = remember(page.syncId, page.updatedAt, pageBlocks.size) {
+        CatatanBlockAdapter.extractPageBody(page, pageBlocks)
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -123,18 +120,18 @@ fun ReaderModeDialog(
                 }
 
                 // Body Scroll (with swipe left/right to flip pages)
-                var swipeAccum = 0f
+                val swipeAccum = remember { mutableFloatStateOf(0f) }
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .pointerInput(pages.size, idx) {
                             detectHorizontalDragGestures(
-                                onDragStart = { swipeAccum = 0f },
-                                onHorizontalDrag = { _, dragAmount -> swipeAccum += dragAmount },
+                                onDragStart = { swipeAccum.floatValue = 0f },
+                                onHorizontalDrag = { _, dragAmount -> swipeAccum.floatValue += dragAmount },
                                 onDragEnd = {
-                                    if (swipeAccum < -120f && idx < pages.lastIndex) idx++
-                                    else if (swipeAccum > 120f && idx > 0) idx--
-                                    swipeAccum = 0f
+                                    if (swipeAccum.floatValue < -120f && idx < pages.lastIndex) idx++
+                                    else if (swipeAccum.floatValue > 120f && idx > 0) idx--
+                                    swipeAccum.floatValue = 0f
                                 }
                             )
                         }
@@ -187,10 +184,11 @@ fun ReaderModeDialog(
                         }
                     }
 
-                    // Embedded blocks
+                    // Embedded blocks (dukung skema PC content_json & Android content)
                     pageBlocks.forEach { b ->
-                        val kind = b.data.optString("block_type", b.data.optString("type", ""))
-                        val raw = b.data.optString("content", b.data.optString("data_json", ""))
+                        val (kind, raw) = remember(b.syncId, b.updatedAt) {
+                            CatatanBlockAdapter.extractBlockEffectiveTypeAndContent(b.data)
+                        }
                         when (kind) {
                             "table" -> ReaderTablePreview(raw)
                             "ink", "pdf_ink" -> ReaderInkPreview(raw)

@@ -66,6 +66,42 @@ object CatatanFormulaEngine {
         else -> v.toString()
     }
 
+    /**
+     * Parser angka cerdas yang mendukung format ribuan Indonesia (1.500 / 1.500,50)
+     * maupun desimal titik standar (12.5 / 0.75) tanpa kesalahan 10x.
+     */
+    fun parseSmartNumber(raw: String): Double? {
+        var s = raw.replace("Rp", "", ignoreCase = true)
+            .replace(" ", "")
+            .trim()
+        if (s.isEmpty()) return null
+        val hasComma = "," in s
+        val hasDot = "." in s
+        s = when {
+            hasComma && hasDot -> {
+                if (s.lastIndexOf(',') > s.lastIndexOf('.')) {
+                    // Format ID: 1.234,56
+                    s.replace(".", "").replace(",", ".")
+                } else {
+                    // Format US: 1,234.56
+                    s.replace(",", "")
+                }
+            }
+            hasComma -> {
+                // Jika 3 digit tepat setelah koma (1,500) -> ribuan; selain itu desimal
+                if (Regex("^[-+]?\\d{1,3}(,\\d{3})+$").matches(s)) s.replace(",", "")
+                else s.replace(",", ".")
+            }
+            hasDot -> {
+                // Jika pola ribuan ID murni (1.500 atau 1.250.000) -> hapus titik
+                if (Regex("^[-+]?\\d{1,3}(\\.\\d{3})+$").matches(s)) s.replace(".", "")
+                else s
+            }
+            else -> s
+        }
+        return s.toDoubleOrNull()
+    }
+
     private fun toNumber(v: Any?): Double {
         if (v == null) return 0.0
         if (v is Double) return v
@@ -77,11 +113,7 @@ object CatatanFormulaEngine {
         if (s == "☐" || s.equals("false", true)) return 0.0
         if (s.startsWith("☑")) return 1.0
         if (s.startsWith("☐")) return 0.0
-        val cleaned = s.replace("Rp", "", ignoreCase = true)
-            .replace(".", "")
-            .replace(",", ".")
-            .trim()
-        return cleaned.toDoubleOrNull() ?: throw FormulaErr("#VALUE!")
+        return parseSmartNumber(s) ?: throw FormulaErr("#VALUE!")
     }
 
     private fun tryNumber(v: Any?): Double? = try {
@@ -260,10 +292,10 @@ object CatatanFormulaEngine {
                     when {
                         crit == "☑" -> s.startsWith("☑")
                         crit == "☐" -> s.startsWith("☐")
-                        crit.startsWith(">=") -> (tryNumber(v) ?: Double.NaN) >= (crit.drop(2).toDoubleOrNull() ?: Double.POSITIVE_INFINITY)
-                        crit.startsWith("<=") -> (tryNumber(v) ?: Double.NaN) <= (crit.drop(2).toDoubleOrNull() ?: Double.NEGATIVE_INFINITY)
-                        crit.startsWith(">") -> (tryNumber(v) ?: Double.NaN) > (crit.drop(1).toDoubleOrNull() ?: Double.POSITIVE_INFINITY)
-                        crit.startsWith("<") -> (tryNumber(v) ?: Double.NaN) < (crit.drop(1).toDoubleOrNull() ?: Double.NEGATIVE_INFINITY)
+                        crit.startsWith(">=") -> (tryNumber(v) ?: Double.NaN) >= (parseSmartNumber(crit.drop(2)) ?: Double.POSITIVE_INFINITY)
+                        crit.startsWith("<=") -> (tryNumber(v) ?: Double.NaN) <= (parseSmartNumber(crit.drop(2)) ?: Double.NEGATIVE_INFINITY)
+                        crit.startsWith(">") -> (tryNumber(v) ?: Double.NaN) > (parseSmartNumber(crit.drop(1)) ?: Double.POSITIVE_INFINITY)
+                        crit.startsWith("<") -> (tryNumber(v) ?: Double.NaN) < (parseSmartNumber(crit.drop(1)) ?: Double.NEGATIVE_INFINITY)
                         else -> s.equals(crit, ignoreCase = true)
                     }
                 }.toDouble()
@@ -277,9 +309,12 @@ object CatatanFormulaEngine {
             "ROUND" -> {
                 if (args.isEmpty()) throw FormulaErr("#ARG!")
                 val num = toNumber(evalExpr(args[0], grid, visited))
-                val digits = if (args.size >= 2) toNumber(evalExpr(args[1], grid, visited)).toInt() else 0
+                val digits = if (args.size >= 2) toNumber(evalExpr(args[1], grid, visited)).toInt().coerceIn(-10, 10) else 0
+                if (num.isNaN() || num.isInfinite()) throw FormulaErr("#NUM!")
                 val factor = Math.pow(10.0, digits.toDouble())
-                (num * factor).roundToLong() / factor
+                val scaled = num * factor
+                if (scaled.isNaN() || scaled.isInfinite()) throw FormulaErr("#NUM!")
+                scaled.roundToLong() / factor
             }
             "ABS" -> abs(toNumber(evalExpr(args.firstOrNull() ?: "0", grid, visited)))
             "CONCAT", "CONCATENATE" -> args.joinToString("") { evalExpr(it, grid, visited).toString() }

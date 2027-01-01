@@ -141,23 +141,69 @@ fun InteractiveTableDialog(
                 Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     OutlinedButton(onClick = {
                         pushUndo()
+                        val insR = (selR + 1).coerceAtMost(rows.size)
                         val cols = rows.firstOrNull()?.size ?: 3
-                        rows.add((selR + 1).coerceAtMost(rows.size), mutableStateListOf(*Array(cols) { "" }))
+                        rows.add(insR, mutableStateListOf(*Array(cols) { "" }))
+                        merges = merges.mapNotNull { (k, sp) ->
+                            val p = k.split(",")
+                            if (p.size != 2) null
+                            else {
+                                val mr = p[0].toInt(); val mc = p[1].toInt()
+                                val nr = if (mr >= insR) mr + 1 else mr
+                                "$nr,$mc" to sp
+                            }
+                        }.toMap()
                     }) { Text("+Baris", fontSize = 10.sp) }
                     OutlinedButton(enabled = rows.size > 1, onClick = {
                         pushUndo()
-                        rows.removeAt(selR.coerceIn(0, rows.lastIndex))
+                        val delR = selR.coerceIn(0, rows.lastIndex)
+                        rows.removeAt(delR)
+                        merges = merges.mapNotNull { (k, sp) ->
+                            val p = k.split(",")
+                            if (p.size != 2) null
+                            else {
+                                val mr = p[0].toInt(); val mc = p[1].toInt()
+                                when {
+                                    mr == delR -> null
+                                    mr > delR -> "${mr - 1},$mc" to (sp.first.coerceAtMost(rows.size - (mr - 1)) to sp.second)
+                                    else -> k to (sp.first.coerceAtMost(rows.size - mr) to sp.second)
+                                }
+                            }
+                        }.filter { it.value.first >= 1 && it.value.second >= 1 }.toMap()
                         selectCell(selR, selC)
                     }) { Text("-Baris", fontSize = 10.sp) }
                     OutlinedButton(onClick = {
                         pushUndo()
-                        val ins = (selC + 1).coerceAtMost(rows.firstOrNull()?.size ?: 0)
-                        rows.forEach { it.add(ins, "") }
+                        val insC = (selC + 1).coerceAtMost(rows.firstOrNull()?.size ?: 0)
+                        rows.forEach { it.add(insC, "") }
+                        val newCols = rows.firstOrNull()?.size ?: 1
+                        merges = merges.mapNotNull { (k, sp) ->
+                            val p = k.split(",")
+                            if (p.size != 2) null
+                            else {
+                                val mr = p[0].toInt(); val mc = p[1].toInt()
+                                val nc = if (mc >= insC) mc + 1 else mc
+                                "$mr,$nc" to (sp.first to sp.second.coerceAtMost(newCols - nc))
+                            }
+                        }.toMap()
                     }) { Text("+Kol", fontSize = 10.sp) }
                     OutlinedButton(enabled = (rows.firstOrNull()?.size ?: 1) > 1, onClick = {
                         pushUndo()
-                        val del = selC.coerceIn(0, (rows.firstOrNull()?.lastIndex ?: 0))
-                        rows.forEach { if (del in it.indices) it.removeAt(del) }
+                        val delC = selC.coerceIn(0, (rows.firstOrNull()?.lastIndex ?: 0))
+                        rows.forEach { if (delC in it.indices) it.removeAt(delC) }
+                        val newCols = rows.firstOrNull()?.size ?: 1
+                        merges = merges.mapNotNull { (k, sp) ->
+                            val p = k.split(",")
+                            if (p.size != 2) null
+                            else {
+                                val mr = p[0].toInt(); val mc = p[1].toInt()
+                                when {
+                                    mc == delC -> null
+                                    mc > delC -> "$mr,${mc - 1}" to (sp.first to sp.second.coerceAtMost(newCols - (mc - 1)))
+                                    else -> k to (sp.first to sp.second.coerceAtMost(newCols - mc))
+                                }
+                            }
+                        }.filter { it.value.first >= 1 && it.value.second >= 1 }.toMap()
                         selectCell(selR, selC)
                     }) { Text("-Kol", fontSize = 10.sp) }
                 }
@@ -194,6 +240,7 @@ fun InteractiveTableDialog(
                         rows.clear()
                         rows.add(header)
                         sortedBody.forEach { rows.add(it) }
+                        merges = merges.filterKeys { it.startsWith("0,") }
                         selectCell(selR, selC)
                     }) { Text("Sort A–Z", fontSize = 10.sp) }
                     OutlinedButton(enabled = rows.size > 2, onClick = {
@@ -205,6 +252,7 @@ fun InteractiveTableDialog(
                         rows.clear()
                         rows.add(header)
                         sortedBody.forEach { rows.add(it) }
+                        merges = merges.filterKeys { it.startsWith("0,") }
                         selectCell(selR, selC)
                     }) { Text("Sort Z–A", fontSize = 10.sp) }
                 }
