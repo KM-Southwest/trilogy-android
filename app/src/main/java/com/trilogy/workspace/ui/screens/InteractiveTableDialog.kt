@@ -169,7 +169,7 @@ fun InteractiveTableDialog(
                                     else -> k to (sp.first.coerceAtMost(rows.size - mr) to sp.second)
                                 }
                             }
-                        }.filter { it.value.first >= 1 && it.value.second >= 1 }.toMap()
+                        }.filter { it.second.first >= 1 && it.second.second >= 1 }.toMap()
                         selectCell(selR, selC)
                     }) { Text("-Baris", fontSize = 10.sp) }
                     OutlinedButton(onClick = {
@@ -203,7 +203,7 @@ fun InteractiveTableDialog(
                                     else -> k to (sp.first to sp.second.coerceAtMost(newCols - mc))
                                 }
                             }
-                        }.filter { it.value.first >= 1 && it.value.second >= 1 }.toMap()
+                        }.filter { it.second.first >= 1 && it.second.second >= 1 }.toMap()
                         selectCell(selR, selC)
                     }) { Text("-Kol", fontSize = 10.sp) }
                 }
