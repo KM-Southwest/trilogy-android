@@ -171,7 +171,8 @@ private fun verifyNotebookPassword(nbData: JSONObject, entered: String): Boolean
 fun CatatanScreen(
     repo: LocalRepository,
     revision: Int,
-    onDataChanged: (String) -> Unit
+    onDataChanged: (String) -> Unit,
+    onNavigateModule: (String) -> Unit = {},
 ) {
     val notebooks = remember(revision) {
         repo.list("catatan", "notebooks")
@@ -385,6 +386,11 @@ fun CatatanScreen(
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(8.dp))
                                             .background(TrilogyColors.BgCard)
+                                            .clickable {
+                                                showBacklinksDialog = false
+                                                val targetMod = if (bl.moduleLabel.equals("Planer", ignoreCase = true)) "planer" else "keuangan"
+                                                onNavigateModule(targetMod)
+                                            }
                                             .padding(10.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                     ) {

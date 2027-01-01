@@ -588,6 +588,7 @@ fun HomeScreen(
             goals = goals,
             pages = recentPages,
             txs = txs,
+            repo = repo,
             onDismiss = { showUnifiedCalendar = false },
             onNavigateModule = { mod ->
                 showUnifiedCalendar = false

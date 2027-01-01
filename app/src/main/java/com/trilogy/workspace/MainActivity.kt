@@ -91,7 +91,9 @@ import com.trilogy.workspace.cloud.SecureStore
 import com.trilogy.workspace.cloud.SupabaseClient
 import com.trilogy.workspace.cloud.SyncForegroundService
 import com.trilogy.workspace.data.LocalRepository
+import com.trilogy.workspace.data.TrilogyBundleBackup
 import com.trilogy.workspace.data.TrilogySyncBridge
+import com.trilogy.workspace.ui.components.DualRingClockSheet
 import com.trilogy.workspace.ui.screens.CatatanScreen
 import com.trilogy.workspace.ui.screens.AutomationsDialog
 import com.trilogy.workspace.ui.screens.GlobalSearchDialog
@@ -468,6 +470,7 @@ fun TrilogyApp(
     var showGlobalCalendar by remember { mutableStateOf(false) }
     var showGlobalInsights by remember { mutableStateOf(false) }
     var showGlobalAutomations by remember { mutableStateOf(false) }
+    var showGlobalClock by remember { mutableStateOf(false) }
 
     Scaffold(
         containerColor = TrilogyColors.BgRoot,
@@ -629,7 +632,8 @@ fun TrilogyApp(
                     onDataChanged = { msg ->
                         statusMsg = msg
                         dataRevision++
-                    }
+                    },
+                    onNavigateModule = { key -> requestModuleByKey(key) }
                 )
 
                 AppTab.AKUN -> SettingsScreen(
@@ -823,6 +827,8 @@ fun TrilogyApp(
                     "calendar" -> showGlobalCalendar = true
                     "insights" -> showGlobalInsights = true
                     "automations" -> showGlobalAutomations = true
+                    "backup" -> TrilogyBundleBackup.exportBundle(context, repo)
+                    "clock" -> showGlobalClock = true
                 }
             }
         )
@@ -835,6 +841,8 @@ fun TrilogyApp(
             goals = repo.list("keuangan", "savings_goals"),
             pages = repo.list("catatan", "pages"),
             txs = repo.list("keuangan", "transactions"),
+            repo = repo,
+            onDataChanged = { dataRevision++ },
             onDismiss = { showGlobalCalendar = false },
             onNavigateModule = { mod ->
                 showGlobalCalendar = false
@@ -861,6 +869,16 @@ fun TrilogyApp(
             plans = repo.list("planer", "plans"),
             pages = repo.list("catatan", "pages"),
             onDismiss = { showGlobalInsights = false },
+        )
+    }
+    if (showGlobalClock) {
+        DualRingClockSheet(
+            initialTime = "09:00",
+            onDismiss = { showGlobalClock = false },
+            onSelect = { hhmm ->
+                statusMsg = "Jam dipilih: $hhmm"
+                showGlobalClock = false
+            },
         )
     }
     if (showGlobalAutomations) {

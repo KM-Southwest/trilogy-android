@@ -104,6 +104,8 @@ fun GlobalSearchDialog(
         qLow == ">kalender" || qLow == "/kalender" -> Triple("tool_calendar", "Buka Kalender Terpadu (3 Layer)", TrilogyColors.Secondary)
         qLow == ">insight" || qLow == "/insight" -> Triple("tool_insights", "Buka Smart Insight Lokal", TrilogyColors.Ok)
         qLow == ">aturan" || qLow == "/aturan" -> Triple("tool_automations", "Cek Aturan Otomatis (IF → THEN)", TrilogyColors.Warn)
+        qLow == ">backup" || qLow == "/backup" -> Triple("tool_backup", "Export Backup 1 Paket (.trilogy)", TrilogyColors.Secondary)
+        qLow == ">jam" || qLow == "/jam" -> Triple("tool_clock", "Buka Jam Bulat 2 Lapis (Dual-Ring)", TrilogyColors.Ok)
         else -> null
     }
 
@@ -114,6 +116,8 @@ fun GlobalSearchDialog(
             "tool_calendar" -> { onOpenTool("calendar"); return }
             "tool_insights" -> { onOpenTool("insights"); return }
             "tool_automations" -> { onOpenTool("automations"); return }
+            "tool_backup" -> { onOpenTool("backup"); return }
+            "tool_clock" -> { onOpenTool("clock"); return }
             "tx" -> {
                 val isIncome = raw.startsWith("+")
                 val cleaned = raw.removePrefix("+").trim()
