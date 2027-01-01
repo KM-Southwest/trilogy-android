@@ -102,20 +102,28 @@ fun parseMoneyAmount(raw: String): Double {
     s = when {
         hasDot && hasComma -> {
             if (s.lastIndexOf(',') > s.lastIndexOf('.')) {
+                // Format Indonesia: 1.250.000,50
                 s.replace(".", "").replace(",", ".")
             } else {
+                // Format US/internasional: 1,250,000.50
                 s.replace(",", "")
             }
         }
         hasComma -> {
             val parts = s.split(",")
-            if (parts.size == 2 && parts[1].length in 1..2) s.replace(",", ".")
-            else s.replace(",", "")
+            if (parts.size == 2 && parts[1].length in 1..2) {
+                s.replace(",", ".")
+            } else {
+                s.replace(",", "")
+            }
         }
         hasDot -> {
             val parts = s.split(".")
-            if (parts.size == 2 && parts[1].length in 1..2) s
-            else s.replace(".", "")
+            if (parts.size == 2 && parts[1].length in 1..2) {
+                s
+            } else {
+                s.replace(".", "")
+            }
         }
         else -> s
     }
@@ -146,6 +154,56 @@ fun recvRemainingOf(d: JSONObject): Double {
     val exp = d.optDouble("expected_total_amount", d.optDouble("principal_amount", 0.0))
     val rec = d.optDouble("initial_received_amount", 0.0)
     return (exp - rec).coerceAtLeast(0.0)
+}
+
+/** Nominal transaksi dalam IDR dengan fallback fx_rate. */
+fun txAmountIdr(d: JSONObject): Double {
+    val idr = d.optDouble("amount_idr", Double.NaN)
+    if (idr.isFinite() && idr != 0.0) return idr
+    val amt = d.optDouble("amount", 0.0).takeIf { it.isFinite() } ?: 0.0
+    val fx = d.optDouble("fx_rate", 1.0).takeIf { it.isFinite() && it > 0.0 } ?: 1.0
+    return amt * fx
+}
+
+/** Saldo likuid konsisten (menghitung fee admin transfer & txTypeOf). */
+fun computeLiquidBalance(repo: LocalRepository): Double {
+    var bal = repo.list("keuangan", "accounts").sumOf { it.data.optDouble("initial_balance", 0.0) }
+    repo.list("keuangan", "transactions").forEach { rec ->
+        val d = rec.data
+        val amt = txAmountIdr(d)
+        when (txTypeOf(d)) {
+            "income" -> bal += amt
+            "expense" -> bal -= amt
+            "transfer" -> {
+                val fee = d.optDouble("admin_fee", 0.0).takeIf { it.isFinite() && it > 0.0 } ?: 0.0
+                bal -= fee
+            }
+        }
+    }
+    return bal
+}
+
+/** Menerapkan aturan merchant_rules otomatis saat catat/impor transaksi baru. */
+fun applyMerchantRules(
+    repo: LocalRepository,
+    itemName: String,
+    categoryName: String,
+    txType: String = "expense"
+): Pair<String, String> {
+    val hay = itemName.trim().lowercase()
+    if (hay.isEmpty()) return itemName to categoryName
+    val rules = repo.list("keuangan", "merchant_rules")
+    for (rec in rules) {
+        val d = rec.data
+        val key = d.optString("match_text", "").trim().lowercase()
+        val rType = d.optString("tx_type", "expense").lowercase()
+        if (key.isNotEmpty() && key in hay && (rType.isEmpty() || rType == txType.lowercase())) {
+            val clean = d.optString("clean_merchant", "").trim().ifBlank { itemName }
+            val cat = d.optString("category_name", "").trim().ifBlank { categoryName }
+            return clean to cat
+        }
+    }
+    return itemName to categoryName
 }
 
 /** Indikator sinkronisasi & offline-safe badge di header. */
@@ -220,7 +278,7 @@ fun FinanceVerdictCard(
         txs.forEach { rec ->
             val d = rec.data
             val t = txTypeOf(d)
-            val amt = d.optDouble("amount_idr", d.optDouble("amount", 0.0))
+            val amt = txAmountIdr(d)
             val dt = d.optString("occurred_at", rec.updatedAt)
             when (t) {
                 "income" -> liquid += amt
@@ -228,6 +286,10 @@ fun FinanceVerdictCard(
                     liquid -= amt
                     if (dt.startsWith(monthPrefix)) monthExp += amt
                     if (dt.startsWith(todayStr)) todayExp += amt
+                }
+                "transfer" -> {
+                    val fee = d.optDouble("admin_fee", 0.0).takeIf { it.isFinite() && it > 0.0 } ?: 0.0
+                    liquid -= fee
                 }
             }
         }
@@ -480,8 +542,9 @@ fun QuickAddTransactionSheet(
                         val amt = parseMoneyAmount(amountStr)
                         if (amt <= 0.0) return@Button
                         val now = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
-                        val nm = itemName.trim().ifBlank { if (txType == "income") "Pemasukan" else "Pengeluaran" }
-                        val cat = categoryName.trim().ifBlank { if (txType == "income") "Pemasukan" else "Lainnya" }
+                        val rawNm = itemName.trim().ifBlank { if (txType == "income") "Pemasukan" else "Pengeluaran" }
+                        val rawCat = categoryName.trim().ifBlank { if (txType == "income") "Pemasukan" else "Lainnya" }
+                        val (nm, cat) = applyMerchantRules(repo, rawNm, rawCat, txType)
                         repo.upsertLocalEdit(
                             "keuangan", "transactions", "tx-qa-${UUID.randomUUID().toString().take(8)}",
                             JSONObject()
@@ -659,4 +722,32 @@ fun AnnualRecapCard(repo: LocalRepository, revision: Int, privacyMode: Boolean) 
             Text("Zakat/Donasi/Sedekah: ${fmtRpOled(stats.third, privacyMode)}", fontSize = 11.sp, color = TrilogyColors.Secondary, style = TextStyle(fontFeatureSettings = "tnum"))
         }
     }
+}
+
+/** Dialog konfirmasi hapus yang seragam untuk seluruh tombol hapus destruktif Keuangan Android. */
+@Composable
+fun ConfirmDeleteDialog(
+    title: String,
+    message: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = KeuanganOledTokens.SheetSurface,
+        title = { Text(title, fontWeight = FontWeight.Bold, color = TrilogyColors.TextPrimary) },
+        text = { Text(message, fontSize = 12.sp, color = TrilogyColors.TextMuted) },
+        confirmButton = {
+            Button(
+                colors = ButtonDefaults.buttonColors(containerColor = KeuanganOledTokens.LossSoft, contentColor = Color.White),
+                onClick = {
+                    onConfirm()
+                    onDismiss()
+                }
+            ) { Text("Hapus") }
+        },
+        dismissButton = {
+            OutlinedButton(onClick = onDismiss) { Text("Batal") }
+        }
+    )
 }

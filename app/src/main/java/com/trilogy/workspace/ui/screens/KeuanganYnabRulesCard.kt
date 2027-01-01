@@ -1,5 +1,6 @@
 package com.trilogy.workspace.ui.screens
 
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -24,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -254,10 +256,15 @@ private fun MerchantRulesBulkCard(
                 OutlinedTextField(value = cleanMerchant, onValueChange = { cleanMerchant = it }, label = { Text("Nama bersih", fontSize = 10.sp) }, singleLine = true, modifier = Modifier.weight(1f))
                 OutlinedTextField(value = catName, onValueChange = { catName = it }, label = { Text("Kategori", fontSize = 10.sp) }, singleLine = true, modifier = Modifier.weight(1f))
             }
+            val ctxMr = LocalContext.current
+            var pendingDeleteMr by remember { mutableStateOf<com.trilogy.workspace.data.LocalRecord?>(null) }
             Button(
                 onClick = {
                     val key = matchTxt.trim().lowercase()
-                    if (key.isEmpty()) return@Button
+                    if (key.isEmpty()) {
+                        Toast.makeText(ctxMr, "Kata kunci merchant rule wajib diisi.", Toast.LENGTH_SHORT).show()
+                        return@Button
+                    }
                     val now = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
                     repo.upsertLocalEdit(
                         "keuangan", "merchant_rules", "mr-${UUID.randomUUID().toString().take(8)}",
@@ -298,12 +305,21 @@ private fun MerchantRulesBulkCard(
                             color = TrilogyColors.TextPrimary,
                             modifier = Modifier.weight(1f)
                         )
-                        TextButton(onClick = {
-                            repo.softDelete("keuangan", "merchant_rules", rec.syncId)
-                            onDataChanged("Merchant rule dihapus.")
-                        }) { Text("Hapus", fontSize = 11.sp, color = TrilogyColors.Danger) }
+                        TextButton(onClick = { pendingDeleteMr = rec }) { Text("Hapus", fontSize = 11.sp, color = TrilogyColors.Danger) }
                     }
                 }
+            }
+            pendingDeleteMr?.let { rec ->
+                ConfirmDeleteDialog(
+                    title = "Hapus Merchant Rule?",
+                    message = "Rule untuk '${rec.data.optString("match_text")}' akan dihapus.",
+                    onConfirm = {
+                        repo.softDelete("keuangan", "merchant_rules", rec.syncId)
+                        onDataChanged("Merchant rule dihapus.")
+                        pendingDeleteMr = null
+                    },
+                    onDismiss = { pendingDeleteMr = null }
+                )
             }
         }
     }

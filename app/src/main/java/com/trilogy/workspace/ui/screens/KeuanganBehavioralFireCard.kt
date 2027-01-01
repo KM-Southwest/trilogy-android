@@ -1,5 +1,6 @@
 package com.trilogy.workspace.ui.screens
 
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -21,6 +22,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -66,13 +68,19 @@ fun KeuanganBehavioralFireSection(
 
 @Composable
 private fun SafeToSpendAndPaycheckCard(repo: LocalRepository, revision: Int, privacy: Boolean) {
-    var payday by remember { mutableStateOf("25") }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val prefs = remember { context.getSharedPreferences("trilogy_fin_prefs", android.content.Context.MODE_PRIVATE) }
+    var payday by remember { mutableStateOf(prefs.getInt("payday_dom", 25).toString()) }
+    val pdInt = payday.toIntOrNull()?.coerceIn(1, 28) ?: 25
+    val cycleLabel = remember(pdInt) {
+        val today = LocalDate.now()
+        val start = if (today.dayOfMonth >= pdInt) today.withDayOfMonth(pdInt)
+        else today.minusMonths(1).let { it.withDayOfMonth(pdInt.coerceAtMost(it.lengthOfMonth())) }
+        val end = start.plusMonths(1).minusDays(1)
+        "$start s/d $end"
+    }
     val safeAmt = remember(revision) {
-        var liq = repo.list("keuangan", "accounts").sumOf { it.data.optDouble("initial_balance", 0.0) }
-        repo.list("keuangan", "transactions").forEach { r ->
-            val a = r.data.optDouble("amount_idr", r.data.optDouble("amount", 0.0))
-            when (txTypeOf(r.data)) { "income" -> liq += a; "expense" -> liq -= a }
-        }
+        val liq = computeLiquidBalance(repo)
         val bills = repo.list("keuangan", "recurring_rules")
             .filter { it.data.optInt("is_active", 1) == 1 && txTypeOf(it.data) == "expense" }
             .sumOf { it.data.optDouble("amount", 0.0) }
@@ -95,7 +103,19 @@ private fun SafeToSpendAndPaycheckCard(repo: LocalRepository, revision: Int, pri
                 color = if (safeAmt >= 0) KeuanganOledTokens.GainSoft else KeuanganOledTokens.LossSoft,
                 style = TextStyle(fontFeatureSettings = "tnum")
             )
-            OutlinedTextField(value = payday, onValueChange = { payday = it }, label = { Text("Tanggal Gajian (1–28)", fontSize = 10.sp) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(
+                value = payday,
+                onValueChange = {
+                    payday = it
+                    it.toIntOrNull()?.coerceIn(1, 28)?.let { v ->
+                        prefs.edit().putInt("payday_dom", v).apply()
+                    }
+                },
+                label = { Text("Tanggal Gajian (1–28)", fontSize = 10.sp) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Text("Siklus aktif: $cycleLabel", fontSize = 10.sp, color = TrilogyColors.TextMuted)
         }
     }
 }
@@ -125,10 +145,14 @@ private fun MoodTagsAndWishlistCard(repo: LocalRepository, revision: Int, privac
                 OutlinedTextField(value = wishName, onValueChange = { wishName = it }, label = { Text("Item Tunda 48j", fontSize = 10.sp) }, singleLine = true, modifier = Modifier.weight(1.3f))
                 OutlinedTextField(value = wishPrice, onValueChange = { wishPrice = it }, label = { Text("Rp", fontSize = 10.sp) }, singleLine = true, modifier = Modifier.weight(1f))
             }
+            val ctxWl = LocalContext.current
             Button(
                 onClick = {
                     val p = wishPrice.replace(".", "").toDoubleOrNull() ?: 0.0
-                    if (wishName.isBlank() || p <= 0.0) return@Button
+                    if (wishName.isBlank() || p <= 0.0) {
+                        Toast.makeText(ctxWl, "Isi nama item dan estimasi harga > 0.", Toast.LENGTH_SHORT).show()
+                        return@Button
+                    }
                     val unlock = LocalDateTime.now().plusHours(48).format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
                     repo.upsertLocalEdit(
                         "keuangan", "cooldown_wishlist", "wl-${UUID.randomUUID().toString().take(8)}",

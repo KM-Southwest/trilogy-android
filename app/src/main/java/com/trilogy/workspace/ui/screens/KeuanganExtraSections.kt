@@ -2,6 +2,7 @@ package com.trilogy.workspace.ui.screens
 
 import android.content.Intent
 import android.provider.Settings
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -67,7 +68,7 @@ fun KeuanganToolsTab(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         InvestmentsPortfolioCard(repo, revision, onDataChanged)
-        FxLiveSyncCard()
+        FxLiveSyncCard(repo)
         DebtPayoffStrategyCard(repo, revision)
         ReconcileAndDuplicatesCard(repo, revision, onDataChanged)
         NotificationDraftsCard(repo, revision, onDataChanged)
@@ -85,6 +86,8 @@ fun InvestmentsPortfolioCard(
     var qty by remember { mutableStateOf("1") }
     var avgPrice by remember { mutableStateOf("") }
     var curPrice by remember { mutableStateOf("") }
+    var pendingDelete by remember { mutableStateOf<com.trilogy.workspace.data.LocalRecord?>(null) }
+    val ctx = LocalContext.current
     val types = listOf("Saham", "Reksadana", "Kripto", "Emas", "Deposito")
 
     val items = remember(revision) { repo.list("keuangan", "investments") }
@@ -169,7 +172,10 @@ fun InvestmentsPortfolioCard(
             Button(
                 onClick = {
                     val nm = name.trim()
-                    if (nm.isEmpty()) return@Button
+                    if (nm.isEmpty()) {
+                        Toast.makeText(ctx, "Nama aset investasi wajib diisi.", Toast.LENGTH_SHORT).show()
+                        return@Button
+                    }
                     val now = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
                     val obj = JSONObject()
                         .put("name", nm)
@@ -210,10 +216,7 @@ fun InvestmentsPortfolioCard(
                                 style = TextStyle(fontFeatureSettings = "tnum")
                             )
                         }
-                        TextButton(onClick = {
-                            repo.softDelete("keuangan", "investments", rec.syncId)
-                            onDataChanged("Aset '${d.optString("name")}' dihapus.")
-                        }) {
+                        TextButton(onClick = { pendingDelete = rec }) {
                             Text("Hapus", fontSize = 11.sp, color = TrilogyColors.Danger)
                         }
                     }
@@ -221,10 +224,22 @@ fun InvestmentsPortfolioCard(
             }
         }
     }
+    pendingDelete?.let { rec ->
+        ConfirmDeleteDialog(
+            title = "Hapus Aset Investasi?",
+            message = "Aset '${rec.data.optString("name")}' akan dihapus dari portofolio.",
+            onConfirm = {
+                repo.softDelete("keuangan", "investments", rec.syncId)
+                onDataChanged("Aset '${rec.data.optString("name")}' dihapus.")
+                pendingDelete = null
+            },
+            onDismiss = { pendingDelete = null }
+        )
+    }
 }
 
 @Composable
-fun FxLiveSyncCard() {
+fun FxLiveSyncCard(repo: LocalRepository? = null) {
     val scope = rememberCoroutineScope()
     var status by remember { mutableStateOf("Ketuk untuk ambil kurs live USD/EUR/SGD/JPY/MYR ke IDR.") }
     var rates by remember { mutableStateOf<Map<String, Double>>(emptyMap()) }
@@ -249,7 +264,15 @@ fun FxLiveSyncCard() {
                             loading = false
                             res.onSuccess { map ->
                                 rates = map
-                                status = "Kurs live berhasil diperbarui."
+                                if (repo != null) {
+                                    map.forEach { (code, v) ->
+                                        repo.upsertLocalEdit(
+                                            "keuangan", "currencies", "cur-$code",
+                                            JSONObject().put("code", code).put("rate_to_idr", v)
+                                        )
+                                    }
+                                }
+                                status = "Kurs live berhasil diperbarui & disimpan."
                             }.onFailure { err ->
                                 status = "Gagal memuat kurs: ${err.message}"
                             }
@@ -351,6 +374,7 @@ fun ReconcileAndDuplicatesCard(
         found
     }
 
+    var pendingDeleteDup by remember { mutableStateOf<com.trilogy.workspace.data.LocalRecord?>(null) }
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface),
@@ -381,15 +405,24 @@ fun ReconcileAndDuplicatesCard(
                             style = TextStyle(fontFeatureSettings = "tnum")
                         )
                     }
-                    TextButton(onClick = {
-                        repo.softDelete("keuangan", "transactions", rec.syncId)
-                        onDataChanged("Kandidat transaksi duplikat dihapus.")
-                    }) {
+                    TextButton(onClick = { pendingDeleteDup = rec }) {
                         Text("Hapus", fontSize = 11.sp, color = TrilogyColors.Danger)
                     }
                 }
             }
         }
+    }
+    pendingDeleteDup?.let { rec ->
+        ConfirmDeleteDialog(
+            title = "Hapus Kandidat Duplikat?",
+            message = "Transaksi '${rec.data.optString("item_name", "ini")}' akan dihapus.",
+            onConfirm = {
+                repo.softDelete("keuangan", "transactions", rec.syncId)
+                onDataChanged("Kandidat transaksi duplikat dihapus.")
+                pendingDeleteDup = null
+            },
+            onDismiss = { pendingDeleteDup = null }
+        )
     }
 }
 

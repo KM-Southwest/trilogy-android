@@ -65,6 +65,35 @@ object CsvXlsxImporter {
         .replace("&apos;", "'")
         .replace("&amp;", "&")
 
+    /** RFC-4180 CSV line parser supporting quoted commas, escaped quotes, and `;` or `,`. */
+    private fun parseCsvLine(line: String, delimiter: Char): List<String> {
+        val result = mutableListOf<String>()
+        val cur = StringBuilder()
+        var inQuotes = false
+        var i = 0
+        while (i < line.length) {
+            val ch = line[i]
+            when {
+                ch == '"' -> {
+                    if (inQuotes && i + 1 < line.length && line[i + 1] == '"') {
+                        cur.append('"')
+                        i++
+                    } else {
+                        inQuotes = !inQuotes
+                    }
+                }
+                ch == delimiter && !inQuotes -> {
+                    result.add(cur.toString().trim())
+                    cur.clear()
+                }
+                else -> cur.append(ch)
+            }
+            i++
+        }
+        result.add(cur.toString().trim())
+        return result
+    }
+
     fun importIntoRepo(context: Context, uri: Uri, repo: LocalRepository): Result<Int> {
         return try {
             val mime = context.contentResolver.getType(uri) ?: ""
@@ -74,9 +103,11 @@ object CsvXlsxImporter {
             } else {
                 val stream = context.contentResolver.openInputStream(uri)
                     ?: return Result.failure(RuntimeException("Gagal membaca file."))
-                BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).useLines { lines ->
-                    lines.map { line -> line.split(",").map { it.trim().trim('"') } }.toList()
-                }
+                val rawLines = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).useLines { it.toList() }
+                if (rawLines.isEmpty()) return Result.success(0)
+                val header = rawLines.first()
+                val delim = if (header.count { it == ';' } > header.count { it == ',' }) ';' else ','
+                rawLines.filter { it.isNotBlank() }.map { parseCsvLine(it, delim) }
             }
             if (rows.size < 2) return Result.success(0)
             var imported = 0
@@ -87,12 +118,13 @@ object CsvXlsxImporter {
                     val dt = cols[0].ifBlank { nowStr }
                     val ty = cols[1].lowercase().let { if (it in listOf("income", "expense", "transfer")) it else "expense" }
                     val currency = if (isFullExport) cols[2].ifBlank { "Rp" } else "Rp"
-                    val amt = (if (isFullExport) cols[3] else cols[4]).replace(".", "").replace(",", ".").toDoubleOrNull() ?: 0.0
-                    val fx = if (isFullExport) cols[4].toDoubleOrNull() ?: 1.0 else 1.0
-                    val amtIdr = if (isFullExport) cols[5].toDoubleOrNull() ?: (amt * fx) else amt
-                    val cat = if (isFullExport) cols[6] else ""
+                    val amt = parseMoneyAmount(if (isFullExport) cols[3] else cols[4])
+                    val fx = if (isFullExport) parseMoneyAmount(cols[4]).takeIf { it > 0.0 } ?: 1.0 else 1.0
+                    val amtIdr = if (isFullExport) parseMoneyAmount(cols[5]).takeIf { it > 0.0 } ?: (amt * fx) else amt
+                    val rawCat = if (isFullExport) cols[6] else ""
                     val acc = if (isFullExport) cols[7].ifBlank { "Belum Ditentukan" } else cols[2].ifBlank { "Belum Ditentukan" }
-                    val item = if (isFullExport) cols[8].ifBlank { ty } else cols[3].ifBlank { ty }
+                    val rawItem = if (isFullExport) cols[8].ifBlank { ty } else cols[3].ifBlank { ty }
+                    val (item, cat) = applyMerchantRules(repo, rawItem, rawCat, ty)
                     val notes = if (isFullExport && cols.size > 9) cols[9] else ""
                     if (amtIdr > 0.0) {
                         val sid = "tx-imp-${UUID.randomUUID().toString().take(10)}"

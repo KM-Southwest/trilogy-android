@@ -1,6 +1,7 @@
 package com.trilogy.workspace.ui.screens
 
 import android.content.Context
+import android.widget.Toast
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.BorderStroke
@@ -186,6 +187,8 @@ fun SinkingFundsZakatThrCard(repo: LocalRepository, revision: Int, privacyMode: 
     var calcMsg by remember { mutableStateOf("") }
     val items = remember(revision) { repo.list("keuangan", "sinking_funds") }
 
+    val ctx = LocalContext.current
+    var pendingDeleteSf by remember { mutableStateOf<com.trilogy.workspace.data.LocalRecord?>(null) }
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = KeuanganOledTokens.CardSurface),
@@ -202,7 +205,10 @@ fun SinkingFundsZakatThrCard(repo: LocalRepository, revision: Int, privacyMode: 
             Button(
                 onClick = {
                     val t = target.replace(".", "").toDoubleOrNull() ?: 0.0
-                    if (name.isBlank() || t <= 0.0) return@Button
+                    if (name.isBlank() || t <= 0.0) {
+                        Toast.makeText(ctx, "Isi nama pos dan target nominal > 0.", Toast.LENGTH_SHORT).show()
+                        return@Button
+                    }
                     repo.upsertLocalEdit(
                         "keuangan", "sinking_funds", "sf-${UUID.randomUUID().toString().take(8)}",
                         JSONObject().put("name", name.trim()).put("target_idr", t).put("due_date", due.trim())
@@ -217,12 +223,21 @@ fun SinkingFundsZakatThrCard(repo: LocalRepository, revision: Int, privacyMode: 
             items.forEach { rec ->
                 val d = rec.data
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("${d.optString("name")} · ${if (privacyMode) "Rp ••••••" else fmtRpA5(d.optDouble("target_idr", 0.0))}", fontSize = 11.sp, color = TrilogyColors.TextPrimary, modifier = Modifier.weight(1f))
-                    TextButton(onClick = {
+                    Text("${d.optString("name")} · ${if (privacyMode) "Rp ••••••" else fmtRpA5(d.optDouble("target_idr", 0.0))}", fontSize = 11.sp, color = TrilogyColors.TextPrimary, modifier = Modifier.weight(1f), style = TextStyle(fontFeatureSettings = "tnum"))
+                    TextButton(onClick = { pendingDeleteSf = rec }) { Text("Hapus", fontSize = 10.sp, color = KeuanganOledTokens.LossSoft) }
+                }
+            }
+            pendingDeleteSf?.let { rec ->
+                ConfirmDeleteDialog(
+                    title = "Hapus Sinking Fund?",
+                    message = "Pos '${rec.data.optString("name")}' akan dihapus.",
+                    onConfirm = {
                         repo.softDelete("keuangan", "sinking_funds", rec.syncId)
                         onDataChanged("Sinking fund dihapus.")
-                    }) { Text("Hapus", fontSize = 10.sp, color = KeuanganOledTokens.LossSoft) }
-                }
+                        pendingDeleteSf = null
+                    },
+                    onDismiss = { pendingDeleteSf = null }
+                )
             }
 
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
@@ -385,9 +400,14 @@ private fun WarrantyAssetsCard(repo: LocalRepository, revision: Int, onDataChang
                 OutlinedTextField(value = buyStr, onValueChange = { buyStr = it }, label = { Text("Harga Beli", fontSize = 10.sp) }, singleLine = true, modifier = Modifier.weight(1f))
                 OutlinedTextField(value = curStr, onValueChange = { curStr = it }, label = { Text("Nilai Kini", fontSize = 10.sp) }, singleLine = true, modifier = Modifier.weight(1f))
             }
+            val ctxWr = LocalContext.current
+            var pendingDeleteWr by remember { mutableStateOf<com.trilogy.workspace.data.LocalRecord?>(null) }
             Button(
                 onClick = {
-                    if (name.isBlank()) return@Button
+                    if (name.isBlank()) {
+                        Toast.makeText(ctxWr, "Nama barang wajib diisi.", Toast.LENGTH_SHORT).show()
+                        return@Button
+                    }
                     val b = buyStr.replace(".", "").toDoubleOrNull() ?: 0.0
                     val c = curStr.replace(".", "").toDoubleOrNull() ?: b
                     repo.upsertLocalEdit(
@@ -416,11 +436,20 @@ private fun WarrantyAssetsCard(repo: LocalRepository, revision: Int, onDataChang
                             style = TextStyle(fontFeatureSettings = "tnum")
                         )
                     }
-                    TextButton(onClick = {
+                    TextButton(onClick = { pendingDeleteWr = rec }) { Text("Hapus", fontSize = 10.sp, color = KeuanganOledTokens.LossSoft) }
+                }
+            }
+            pendingDeleteWr?.let { rec ->
+                ConfirmDeleteDialog(
+                    title = "Hapus Catatan Garansi?",
+                    message = "Barang '${rec.data.optString("item_name")}' akan dihapus.",
+                    onConfirm = {
                         repo.softDelete("keuangan", "warranties", rec.syncId)
                         onDataChanged("Catatan garansi dihapus.")
-                    }) { Text("Hapus", fontSize = 10.sp, color = KeuanganOledTokens.LossSoft) }
-                }
+                        pendingDeleteWr = null
+                    },
+                    onDismiss = { pendingDeleteWr = null }
+                )
             }
         }
     }

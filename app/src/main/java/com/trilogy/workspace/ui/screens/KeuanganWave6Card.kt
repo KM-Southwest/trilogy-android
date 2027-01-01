@@ -1,5 +1,6 @@
 package com.trilogy.workspace.ui.screens
 
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
@@ -33,6 +34,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -159,10 +161,15 @@ fun RecurringRulesManagerCard(repo: LocalRepository, revision: Int, privacyMode:
                 OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Judul (mis: Kos/Internet)", fontSize = 10.sp) }, singleLine = true, modifier = Modifier.weight(1.3f))
                 OutlinedTextField(value = amtStr, onValueChange = { amtStr = it }, label = { Text("Rp", fontSize = 10.sp) }, singleLine = true, modifier = Modifier.weight(1f))
             }
+            val ctxRr = LocalContext.current
+            var pendingDeleteRr by remember { mutableStateOf<com.trilogy.workspace.data.LocalRecord?>(null) }
             Button(
                 onClick = {
                     val amt = amtStr.replace(".", "").toDoubleOrNull() ?: 0.0
-                    if (title.isBlank() || amt <= 0.0) return@Button
+                    if (title.isBlank() || amt <= 0.0) {
+                        Toast.makeText(ctxRr, "Isi judul jadwal dan nominal > 0.", Toast.LENGTH_SHORT).show()
+                        return@Button
+                    }
                     repo.upsertLocalEdit(
                         "keuangan", "recurring_rules", "rr-${UUID.randomUUID().toString().take(8)}",
                         JSONObject().put("name", title.trim()).put("tx_type", "expense").put("amount", amt).put("is_active", 1)
@@ -191,11 +198,20 @@ fun RecurringRulesManagerCard(repo: LocalRepository, revision: Int, privacyMode:
                         repo.upsertLocalEdit("keuangan", "recurring_rules", rec.syncId, JSONObject(d.toString()).put("is_active", if (active) 0 else 1))
                         onDataChanged(if (active) "Jadwal dijeda." else "Jadwal diaktifkan.")
                     }) { Text(if (active) "Pause" else "Aktif", fontSize = 10.sp) }
-                    TextButton(onClick = {
+                    TextButton(onClick = { pendingDeleteRr = rec }) { Text("Hapus", fontSize = 10.sp, color = KeuanganOledTokens.LossSoft) }
+                }
+            }
+            pendingDeleteRr?.let { rec ->
+                ConfirmDeleteDialog(
+                    title = "Hapus Jadwal Rutin?",
+                    message = "Jadwal '${rec.data.optString("name", rec.data.optString("title", "Rutin"))}' akan dihapus.",
+                    onConfirm = {
                         repo.softDelete("keuangan", "recurring_rules", rec.syncId)
                         onDataChanged("Jadwal dihapus.")
-                    }) { Text("Hapus", fontSize = 10.sp, color = KeuanganOledTokens.LossSoft) }
-                }
+                        pendingDeleteRr = null
+                    },
+                    onDismiss = { pendingDeleteRr = null }
+                )
             }
         }
     }

@@ -1,6 +1,7 @@
 package com.trilogy.workspace.ui.screens
 
 import android.content.Intent
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -324,11 +325,15 @@ private fun SplitBillCard(repo: LocalRepository, onDataChanged: (String) -> Unit
             OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Judul (mis. Makan Bersama)", fontSize = 11.sp) }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(value = totalStr, onValueChange = { totalStr = it }, label = { Text("Total Bill (Rp)", fontSize = 11.sp) }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(value = friendsStr, onValueChange = { friendsStr = it }, label = { Text("Teman (pisahkan koma)", fontSize = 11.sp) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            val ctxSb = LocalContext.current
             Button(
                 onClick = {
                     val total = totalStr.replace(".", "").toDoubleOrNull() ?: 0.0
                     val friends = friendsStr.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-                    if (total <= 0.0 || friends.isEmpty()) return@Button
+                    if (total <= 0.0 || friends.isEmpty()) {
+                        Toast.makeText(ctxSb, "Isi total bill > 0 dan minimal 1 nama teman.", Toast.LENGTH_SHORT).show()
+                        return@Button
+                    }
                     val head = 1 + friends.size
                     val each = total / head
                     val now = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))

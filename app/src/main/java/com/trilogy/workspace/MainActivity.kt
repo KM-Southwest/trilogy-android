@@ -153,6 +153,8 @@ class MainActivity : FragmentActivity() {
                         store = store,
                         themePreset = themePreset,
                         initialModule = intent?.getStringExtra("open_module"),
+                        initialKeuTab = intent?.getIntExtra("open_keu_tab", 0) ?: 0,
+                        initialKeuQuickAdd = intent?.getBooleanExtra("quick_add_tx", false) ?: false,
                         onThemeChanged = { nextKey ->
                             store.themePreset = nextKey
                             themePreset = nextKey
@@ -284,6 +286,8 @@ fun TrilogyApp(
     store: SecureStore,
     themePreset: String,
     initialModule: String? = null,
+    initialKeuTab: Int = 0,
+    initialKeuQuickAdd: Boolean = false,
     onThemeChanged: (String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -316,10 +320,22 @@ fun TrilogyApp(
     var settingsInitialTab by remember { mutableIntStateOf(0) }
     var showBackupReminder by remember { mutableStateOf(store.isFullBackupDue()) }
 
-    // Schedule unified daily reminder & refresh Planer home widget automatically
+    // Schedule unified daily reminder & refresh Planer + Keuangan home widgets automatically
     LaunchedEffect(dataRevision) {
         UnifiedReminderScheduler.scheduleDailySummary(context, repo)
         com.trilogy.workspace.widget.TrilogyPlanerWidget.refreshAll(context)
+        runCatching {
+            val awm = android.appwidget.AppWidgetManager.getInstance(context)
+            val cn = android.content.ComponentName(context, com.trilogy.workspace.widget.TrilogyFinanceWidget::class.java)
+            val ids = awm.getAppWidgetIds(cn)
+            if (ids.isNotEmpty()) {
+                val intent = android.content.Intent(context, com.trilogy.workspace.widget.TrilogyFinanceWidget::class.java).apply {
+                    action = android.appwidget.AppWidgetManager.ACTION_APPWIDGET_UPDATE
+                    putExtra(android.appwidget.AppWidgetManager.EXTRA_APPWIDGET_IDS, ids)
+                }
+                context.sendBroadcast(intent)
+            }
+        }
     }
 
     // Receive live progress & completion events from SyncForegroundService
@@ -599,6 +615,8 @@ fun TrilogyApp(
                 AppTab.KEUANGAN -> KeuanganScreen(
                     repo = repo,
                     revision = dataRevision,
+                    initialSubTab = initialKeuTab,
+                    initialQuickAdd = initialKeuQuickAdd,
                     onDataChanged = { msg ->
                         statusMsg = msg
                         dataRevision++

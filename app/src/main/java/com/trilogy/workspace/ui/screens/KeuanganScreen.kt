@@ -86,17 +86,70 @@ private fun cleanOptStr(obj: JSONObject, key: String): String {
 fun KeuanganScreen(
     repo: LocalRepository,
     revision: Int,
+    initialSubTab: Int = 0,
+    initialQuickAdd: Boolean = false,
     onDataChanged: (String) -> Unit
 ) {
-    var activeTab by remember { mutableIntStateOf(0) }
+    val finCtx = LocalContext.current
+    val bioPrefs = remember { finCtx.getSharedPreferences("trilogy_fin_prefs", android.content.Context.MODE_PRIVATE) }
+    val bioRequired = bioPrefs.getBoolean("bio_lock_enabled", false)
+    var bioUnlocked by remember(bioRequired) { mutableStateOf(!bioRequired) }
+    var bioMsg by remember { mutableStateOf("") }
+
+    var activeTab by remember { mutableIntStateOf(initialSubTab.coerceIn(0, 4)) }
     var planSubTab by remember { mutableIntStateOf(0) }
     var archiveSubTab by remember { mutableIntStateOf(0) }
     var toolsSubTab by remember { mutableIntStateOf(0) }
     var privacyMode by remember { mutableStateOf(false) }
     var compactDensity by remember { mutableStateOf(false) }
-    var showQuickAddSheet by remember { mutableStateOf(false) }
+    var showQuickAddSheet by remember { mutableStateOf(initialQuickAdd) }
     val tabs = listOf("Catat", "Rencana", "Summary", "Arsip", "Alat")
     val dirtyCount = remember(revision) { repo.countDirty() }
+
+    if (bioRequired && !bioUnlocked) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = KeuanganOledTokens.CardSurface),
+            border = BorderStroke(1.dp, KeuanganOledTokens.Border),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Keuangan Terkunci", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = TrilogyColors.Secondary)
+                Text("Verifikasi biometrik atau kunci layar untuk membuka Rise with Purpose.", fontSize = 12.sp, color = TrilogyColors.TextMuted)
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Accent, contentColor = TrilogyColors.TextPrimary),
+                    onClick = {
+                        val act = finCtx as? androidx.fragment.app.FragmentActivity
+                        if (act == null) { bioUnlocked = true; return@Button }
+                        val bm = androidx.biometric.BiometricManager.from(finCtx)
+                        val allowed = androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK or androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                        if (bm.canAuthenticate(allowed) != androidx.biometric.BiometricManager.BIOMETRIC_SUCCESS) { bioUnlocked = true; return@Button }
+                        val prompt = androidx.biometric.BiometricPrompt(
+                            act,
+                            androidx.core.content.ContextCompat.getMainExecutor(finCtx),
+                            object : androidx.biometric.BiometricPrompt.AuthenticationCallback() {
+                                override fun onAuthenticationSucceeded(result: androidx.biometric.BiometricPrompt.AuthenticationResult) { bioUnlocked = true }
+                                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) { bioMsg = errString.toString() }
+                            }
+                        )
+                        prompt.authenticate(
+                            androidx.biometric.BiometricPrompt.PromptInfo.Builder()
+                                .setTitle("Buka Rise with Purpose")
+                                .setSubtitle("Akses data keuangan pribadi")
+                                .setAllowedAuthenticators(allowed)
+                                .build()
+                        )
+                    }
+                ) { Text("Buka Kunci", fontSize = 12.sp) }
+                if (bioMsg.isNotEmpty()) Text(bioMsg, fontSize = 11.sp, color = TrilogyColors.Danger)
+            }
+        }
+        return
+    }
 
     // Auto-run due monthly recurring transactions once per month in background
     LaunchedEffect(revision) {
@@ -229,14 +282,14 @@ fun KeuanganScreen(
                 if (planSubTab == 0) CommitmentsTab(repo, revision, onDataChanged)
                 else PlanningTab(repo, revision, onDataChanged)
             }
-            2 -> SummaryTab(repo, revision)
+            2 -> SummaryTab(repo, revision, privacyMode)
             3 -> {
                 SegmentedSubTabBar(
                     options = listOf("Arsip Audit", "Roadmap"),
                     selectedIndex = archiveSubTab,
                     onSelect = { archiveSubTab = it }
                 )
-                if (archiveSubTab == 0) AuditTab(repo, revision, onDataChanged)
+                if (archiveSubTab == 0) AuditTab(repo, revision, privacyMode, onDataChanged)
                 else ComingSoonTab()
             }
             else -> {
@@ -328,7 +381,15 @@ private fun EntryTab(repo: LocalRepository, revision: Int, onDataChanged: (Strin
             Text("Catat $modeLbl Baru", fontWeight = FontWeight.Bold, fontSize = 15.sp)
             val fxScope = rememberCoroutineScope()
             val fxCtx = LocalContext.current
-            var liveFx by remember { mutableStateOf(mapOf("Rp" to "1", "USD" to "16000", "EUR" to "17400", "SGD" to "12000", "JPY" to "108", "MYR" to "3600")) }
+            var liveFx by remember {
+                val base = mutableMapOf("Rp" to "1", "USD" to "16000", "EUR" to "17400", "SGD" to "12000", "JPY" to "108", "MYR" to "3600")
+                repo.list("keuangan", "currencies").forEach { rec ->
+                    val code = rec.data.optString("code", "").trim()
+                    val rate = rec.data.optDouble("rate_to_idr", 0.0)
+                    if (code.isNotEmpty() && rate > 0.0) base[code] = rate.toLong().toString()
+                }
+                mutableStateOf(base.toMap())
+            }
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -345,10 +406,17 @@ private fun EntryTab(repo: LocalRepository, revision: Int, onDataChanged: (Strin
                     fxScope.launch {
                         FxRateFetcher.fetchRatesToIdr().onSuccess { rates ->
                             val updated = liveFx.toMutableMap()
-                            rates.forEach { (k, v) -> updated[k] = v.toLong().toString() }
+                            val nowIso = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
+                            rates.forEach { (k, v) ->
+                                updated[k] = v.toLong().toString()
+                                repo.upsertLocalEdit(
+                                    "keuangan", "currencies", "cur-$k",
+                                    JSONObject().put("code", k).put("rate_to_idr", v).put("updated_at", nowIso)
+                                )
+                            }
                             liveFx = updated
                             updated[currency]?.let { fxRate = it }
-                            Toast.makeText(fxCtx, "Kurs live diperbarui!", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(fxCtx, "Kurs live diperbarui & disimpan!", Toast.LENGTH_SHORT).show()
                         }.onFailure { err ->
                             Toast.makeText(fxCtx, "Gagal ambil kurs: ${err.message}", Toast.LENGTH_SHORT).show()
                         }
@@ -1203,7 +1271,7 @@ private fun PlanningTab(repo: LocalRepository, revision: Int, onDataChanged: (St
 }
 
 @Composable
-private fun SummaryTab(repo: LocalRepository, revision: Int) {
+private fun SummaryTab(repo: LocalRepository, revision: Int, privacyMode: Boolean = false) {
     var selectedMonth by remember { mutableStateOf("Semua") }
     var dateFrom by remember { mutableStateOf("") }
     var dateTo by remember { mutableStateOf("") }
@@ -1614,8 +1682,9 @@ private fun ComingSoonTab() {
 }
 
 @Composable
-private fun AuditTab(repo: LocalRepository, revision: Int, onDataChanged: (String) -> Unit) {
+private fun AuditTab(repo: LocalRepository, revision: Int, privacyMode: Boolean = false, onDataChanged: (String) -> Unit) {
     var query by remember { mutableStateOf("") }
+    var pendingDeleteTx by remember { mutableStateOf<com.trilogy.workspace.data.LocalRecord?>(null) }
     var typeFilter by remember { mutableStateOf("all") } // all | income | expense
     var selectedMonth by remember { mutableStateOf("Semua") }
     var dateFrom by remember { mutableStateOf("") }
@@ -1707,7 +1776,7 @@ private fun AuditTab(repo: LocalRepository, revision: Int, onDataChanged: (Strin
                     Text(d.optString("item_name", d.optString("counterparty", type)), fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                     Text("${d.optString("account_name", "Belum Ditentukan")} · ${d.optString("occurred_at", "").take(16)}", fontSize = 11.sp, color = TrilogyColors.TextMuted)
                 }
-                Text("${if (type == "income") "+" else "− "}${formatIdr(amt)}", fontWeight = FontWeight.Bold, color = col, fontSize = 13.sp)
+                Text("${if (type == "income") "+" else "− "}${KeuanganCalc.formatRp(amt, privacyMode)}", fontWeight = FontWeight.Bold, color = col, fontSize = 13.sp, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
             }
         }
     }
@@ -1741,6 +1810,8 @@ private fun AuditTab(repo: LocalRepository, revision: Int, onDataChanged: (Strin
                             repo.upsertLocalEdit("keuangan", "transactions", rec.syncId, next)
                             editingTx = null
                             onDataChanged("Transaksi diperbarui.")
+                        } else {
+                            android.widget.Toast.makeText(ctx, "Nominal harus lebih dari 0.", android.widget.Toast.LENGTH_SHORT).show()
                         }
                     }
                 ) { Text("Simpan") }
@@ -1748,13 +1819,24 @@ private fun AuditTab(repo: LocalRepository, revision: Int, onDataChanged: (Strin
             dismissButton = {
                 Row {
                     TextButton(onClick = {
-                        repo.softDelete("keuangan", "transactions", rec.syncId)
+                        pendingDeleteTx = rec
                         editingTx = null
-                        onDataChanged("Transaksi dihapus (siap sync).")
                     }) { Text("Hapus", color = TrilogyColors.Danger) }
                     TextButton(onClick = { editingTx = null }) { Text("Batal") }
                 }
             }
+        )
+    }
+    pendingDeleteTx?.let { rec ->
+        ConfirmDeleteDialog(
+            title = "Hapus Transaksi?",
+            message = "Transaksi '${rec.data.optString("item_name", "ini")}' akan dihapus (siap sync).",
+            onConfirm = {
+                repo.softDelete("keuangan", "transactions", rec.syncId)
+                onDataChanged("Transaksi dihapus (siap sync).")
+                pendingDeleteTx = null
+            },
+            onDismiss = { pendingDeleteTx = null }
         )
     }
 }
