@@ -21,6 +21,8 @@ class TrilogyPlanerWidget : AppWidgetProvider() {
         repo.load()
         val today = LocalDate.now().toString()
         val plans = repo.list("planer", "plans")
+            .filterNot { it.data.optBoolean("archived", false) }
+            .sortedByDescending { it.data.optBoolean("pinned", false) }
         val activeToday = plans.filter {
             val d = it.data
             val y = d.optString("target_datetime", "").take(10)
@@ -32,7 +34,8 @@ class TrilogyPlanerWidget : AppWidgetProvider() {
             d.optString("status", "") != "Done" && y.isNotEmpty() && y < today && y != "null"
         }
         val topLines = (overdue + activeToday).take(3).mapIndexed { i, rec ->
-            "${i + 1}. ${rec.data.optString("name", "(Tanpa judul)")}"
+            val star = if (rec.data.optBoolean("pinned", false)) "★ " else ""
+            "${i + 1}. $star${rec.data.optString("name", "(Tanpa judul)")}"
         }
         val summary = if (topLines.isEmpty()) {
             "Semua rencana hari ini beres!"
@@ -58,6 +61,20 @@ class TrilogyPlanerWidget : AppWidgetProvider() {
             views.setTextViewText(R.id.widget_planer_list, summary)
             views.setOnClickPendingIntent(R.id.widget_planer_root, openPi)
             appWidgetManager.updateAppWidget(widgetId, views)
+        }
+    }
+
+    companion object {
+        fun refreshAll(context: Context) {
+            try {
+                val mgr = AppWidgetManager.getInstance(context)
+                val comp = android.content.ComponentName(context, TrilogyPlanerWidget::class.java)
+                val ids = mgr.getAppWidgetIds(comp)
+                if (ids.isNotEmpty()) {
+                    TrilogyPlanerWidget().onUpdate(context, mgr, ids)
+                }
+            } catch (_: Exception) {
+            }
         }
     }
 }

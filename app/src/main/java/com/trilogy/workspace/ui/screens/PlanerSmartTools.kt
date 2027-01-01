@@ -25,6 +25,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -184,6 +185,7 @@ fun PlanerSmartToolsDialog(
                         "Template",
                         "Catatan",
                         "Laporan",
+                        "Dump",
                         "Atur"
                     ).forEachIndexed { idx, label ->
                         FilterChip(
@@ -221,29 +223,55 @@ fun PlanerSmartToolsDialog(
                             }
                         }
 
-                        // C1: Auto-Timeblock
+                        // C1: Auto-Timeblock (P1-8: hindari tabrakan dengan jadwal yang sudah terisi)
                         Button(
                             onClick = {
-                                val candidates = (activeToday.filter { smartHourMinute(it.data.optString("target_datetime", "")) == null } + backlog.take(3))
+                                val occupied = mutableListOf<Pair<Int, Int>>()
+                                val untimedToday = mutableListOf<LocalRecord>()
+                                activeToday.forEach { rec ->
+                                    val hm = smartHourMinute(rec.data.optString("target_datetime", ""))
+                                    if (hm != null) {
+                                        val s = hm.first * 60 + hm.second
+                                        val dur = rec.data.optInt("estimated_minutes", 30).coerceIn(15, 180)
+                                        occupied.add(s to (s + dur))
+                                    } else {
+                                        untimedToday.add(rec)
+                                    }
+                                }
+                                if (focusGuardOn) {
+                                    occupied.add((focusStartHour * 60) to (focusEndHour * 60))
+                                }
+                                val candidates = (untimedToday + backlog.take(3))
                                     .sortedByDescending { priorityWeight(it.data.optString("priority", "")) }
                                 if (candidates.isEmpty()) {
                                     onDataChanged("Tidak ada tugas tanpa jam untuk dijadwalkan.")
                                     return@Button
+                                }
+                                fun findFreeSlot(startFrom: Int, dur: Int, limit: Int): Int? {
+                                    var c = startFrom
+                                    while (c + dur <= limit) {
+                                        val end = c + dur
+                                        val clash = occupied.firstOrNull { !(end <= it.first || c >= it.second) }
+                                        if (clash == null) return c
+                                        c = maxOf(c + 15, clash.second)
+                                    }
+                                    return null
                                 }
                                 var cursorMin = if (focusGuardOn) focusEndHour * 60 else 9 * 60
                                 val endLimit = 17 * 60
                                 var scheduled = 0
                                 for (rec in candidates) {
                                     val dur = rec.data.optInt("estimated_minutes", 30).coerceIn(15, 120)
-                                    if (cursorMin + dur > endLimit) break
-                                    val hh = (cursorMin / 60).toString().padStart(2, '0')
-                                    val mm = (cursorMin % 60).toString().padStart(2, '0')
+                                    val slot = findFreeSlot(cursorMin, dur, endLimit) ?: continue
+                                    val hh = (slot / 60).toString().padStart(2, '0')
+                                    val mm = (slot % 60).toString().padStart(2, '0')
                                     val next = JSONObject(rec.data.toString()).put("target_datetime", "$todayStr $hh:$mm")
                                     repo.upsertLocalEdit("planer", "plans", rec.syncId, next)
-                                    cursorMin += dur
+                                    occupied.add(slot to (slot + dur))
+                                    cursorMin = slot + dur
                                     scheduled += 1
                                 }
-                                onDataChanged("Auto-Timeblock: $scheduled tugas ditempatkan di slot kosong hari ini.")
+                                onDataChanged("Auto-Timeblock: $scheduled tugas ditempatkan di slot kosong tanpa tabrakan.")
                                 onDismiss()
                             },
                             modifier = Modifier.fillMaxWidth(),
@@ -375,6 +403,36 @@ fun PlanerSmartToolsDialog(
                                                 repo.upsertLocalEdit("planer", "plans", rec.syncId, next)
                                                 onDataChanged("Dipindah ke Tanpa Tenggat.")
                                             }) { Text("Lepas Tenggat", fontSize = 10.sp) }
+                                            // H2: Magic Breakdown (P1-10: cegah duplikasi langkah)
+                                            OutlinedButton(onClick = {
+                                                val next = JSONObject(rec.data.toString())
+                                                val arr = next.optJSONArray("subtasks") ?: org.json.JSONArray()
+                                                val existingTitles = mutableSetOf<String>()
+                                                for (i in 0 until arr.length()) {
+                                                    arr.optJSONObject(i)?.optString("title", "")?.trim()?.lowercase()?.let {
+                                                        if (it.isNotEmpty()) existingTitles.add(it)
+                                                    }
+                                                }
+                                                val title = next.optString("name", "tugas ini")
+                                                var addedCount = 0
+                                                listOf(
+                                                    "Siapkan bahan & buka hal terkait '$title'",
+                                                    "Kerjakan bagian paling kecil (10 menit pertama)",
+                                                    "Cek hasil akhir & tandai selesai"
+                                                ).forEach { step ->
+                                                    if (step.trim().lowercase() !in existingTitles) {
+                                                        arr.put(JSONObject().put("title", step).put("done", false))
+                                                        addedCount++
+                                                    }
+                                                }
+                                                if (addedCount > 0) {
+                                                    next.put("subtasks", arr)
+                                                    repo.upsertLocalEdit("planer", "plans", rec.syncId, next)
+                                                    onDataChanged("Ditambahkan $addedCount langkah kecil!")
+                                                } else {
+                                                    onDataChanged("Langkah kecil sudah ada (tidak diduplikasi).")
+                                                }
+                                            }) { Text("Pecah", fontSize = 10.sp, color = TrilogyColors.Ok) }
                                         }
                                     }
                                 }
@@ -427,25 +485,32 @@ fun PlanerSmartToolsDialog(
                     }
 
                     4 -> {
-                        // E1: Tarik checklist - [ ] / @todo dari Catatan
+                        // E1: Tarik checklist - [ ], ☐, & @todo dari Catatan (P1-10: plus deduplikasi)
                         val todoHits = remember {
                             val pages = repo.list("catatan", "pages")
+                            val seen = mutableSetOf<String>()
                             val out = mutableListOf<Pair<String, String>>()
                             pages.forEach { pg ->
-                                val title = pg.data.optString("title", "Catatan").ifBlank { "Catatan" }
+                                val title = pg.data.optString("title", "Catatan").let { if (it.isBlank() || it == "null") "Catatan" else it }
                                 val body = pg.data.optString("content_text", pg.data.optString("content", ""))
                                 body.lines().forEach { line ->
                                     val t = line.trim()
-                                    when {
-                                        t.startsWith("- [ ] ") -> out.add(title to t.removePrefix("- [ ] ").trim())
-                                        t.contains("@todo", ignoreCase = true) -> out.add(title to t.replace(Regex("@todo\\s*:?", RegexOption.IGNORE_CASE), "").trim())
+                                    val extracted = when {
+                                        t.startsWith("- [ ] ") -> t.removePrefix("- [ ] ").trim()
+                                        t.startsWith("☐ ") -> t.removePrefix("☐ ").trim()
+                                        t.contains("@todo", ignoreCase = true) -> t.replace(Regex("@todo\\s*:?", RegexOption.IGNORE_CASE), "").trim()
+                                        else -> ""
+                                    }
+                                    val key = "${title.lowercase()}|${extracted.lowercase()}"
+                                    if (extracted.isNotBlank() && seen.add(key)) {
+                                        out.add(title to extracted)
                                     }
                                 }
                             }
-                            out.filter { it.second.isNotBlank() }.take(8)
+                            out.take(10)
                         }
                         if (todoHits.isEmpty()) {
-                            Text("Tidak ditemukan checklist '- [ ]' atau '@todo' di Catatan.", fontSize = 12.sp, color = TrilogyColors.TextMuted)
+                            Text("Tidak ditemukan checklist '- [ ]', '☐', atau '@todo' di Catatan.", fontSize = 12.sp, color = TrilogyColors.TextMuted)
                         } else {
                             todoHits.forEach { (pgTitle, taskText) ->
                                 Card(
@@ -522,14 +587,156 @@ fun PlanerSmartToolsDialog(
                             modifier = Modifier.fillMaxWidth(),
                             colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.Ok)
                         ) { Text("Salin Ringkasan (WA / Markdown)", fontSize = 12.sp) }
+
+                        // I2: Time Budget & Audit Mingguan + Akurasi Estimasi
+                        val estTotal = plans.filter { smartYmd(it.data.optString("target_datetime", "")) >= cutoff7 }.sumOf { it.data.optInt("estimated_minutes", 0).coerceAtLeast(0) }
+                        val actTotal = plans.filter { smartYmd(it.data.optString("target_datetime", "")) >= cutoff7 }.sumOf { it.data.optInt("actual_minutes", 0).coerceAtLeast(0) }
+                        val byType = remember(plans) {
+                            plans.filter { smartYmd(it.data.optString("target_datetime", "")) >= cutoff7 }
+                                .groupBy { it.data.optString("plan_type", "Tugas").ifBlank { "Tugas" } }
+                                .mapValues { (_, list) -> list.sumOf { it.data.optInt("estimated_minutes", 30).coerceAtLeast(0) } }
+                        }
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgCard),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("Time Budget 7 Hari", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TrilogyColors.TextPrimary)
+                                byType.entries.sortedByDescending { it.value }.forEach { (tp, mins) ->
+                                    Text("• $tp: ${mins}m (${"%.1f".format(mins / 60.0)}j)", fontSize = 10.sp, color = TrilogyColors.TextMuted)
+                                }
+                                if (estTotal > 0 || actTotal > 0) {
+                                    Text("Estimasi vs Aktual: ${estTotal}m vs ${actTotal}m", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = TrilogyColors.Secondary)
+                                }
+                            }
+                        }
+
+                        // I3: Insight Energi x Produktivitas (14 hari)
+                        val ctxRep = LocalContext.current
+                        val moodInsight = remember(plans) {
+                            val prefsRep = ctxRep.getSharedPreferences("trilogy_planer_prefs", android.content.Context.MODE_PRIVATE)
+                            val buckets = mutableMapOf<String, MutableList<Int>>()
+                            for (offset in 0..13) {
+                                val d = today.minusDays(offset.toLong()).format(DateTimeFormatter.ISO_LOCAL_DATE)
+                                val mood = prefsRep.getString("mood_$d", "") ?: ""
+                                if (mood.isNotBlank()) {
+                                    val doneCnt = plans.count { it.data.optString("status", "") == "Done" && smartYmd(it.data.optString("target_datetime", "")) == d }
+                                    buckets.getOrPut(mood) { mutableListOf() }.add(doneCnt)
+                                }
+                            }
+                            buckets
+                        }
+                        if (moodInsight.isNotEmpty()) {
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgCard),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text("Insight Energi × Selesai (14h)", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TrilogyColors.TextPrimary)
+                                    moodInsight.forEach { (mood, vals) ->
+                                        val avg = if (vals.isEmpty()) 0.0 else vals.average()
+                                        Text("• $mood: rata-rata ${"%.1f".format(avg)} tugas/hari (${vals.size} hari)", fontSize = 10.sp, color = TrilogyColors.Ok)
+                                    }
+                                }
+                            }
+                        }
+
+                        // I4: Ekspor Kalender .ics (offline iCalendar)
+                        OutlinedButton(
+                            onClick = {
+                                val ics = buildString {
+                                    appendLine("BEGIN:VCALENDAR")
+                                    appendLine("VERSION:2.0")
+                                    appendLine("PRODID:-//Trilogy Workspace//Walk the Talk//ID")
+                                    plans.filter { it.data.optString("status", "") != "Done" && smartYmd(it.data.optString("target_datetime", "")).isNotEmpty() }
+                                        .take(50)
+                                        .forEach { r ->
+                                            val y = smartYmd(r.data.optString("target_datetime", "")).replace("-", "")
+                                            val hm = smartHourMinute(r.data.optString("target_datetime", "")) ?: (9 to 0)
+                                            val hh = hm.first.toString().padStart(2, '0')
+                                            val mm = hm.second.toString().padStart(2, '0')
+                                            val name = r.data.optString("name", "Rencana").replace("\n", " ")
+                                            appendLine("BEGIN:VEVENT")
+                                            appendLine("UID:${r.syncId}@trilogy")
+                                            appendLine("DTSTART:${y}T${hh}${mm}00")
+                                            appendLine("SUMMARY:$name")
+                                            appendLine("END:VEVENT")
+                                        }
+                                    appendLine("END:VCALENDAR")
+                                }
+                                clipboard.setText(AnnotatedString(ics))
+                                onDataChanged("Format kalender .ics disalin ke clipboard (siap tempel/impor).")
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Salin Ekspor Kalender (.ics)", fontSize = 12.sp, color = TrilogyColors.CatatanYellow) }
+                    }
+
+                    6 -> {
+                        // H4: Brain Dump Multi-Tugas -> parse banyak baris sekaligus
+                        var dumpText by remember { mutableStateOf("") }
+                        Text("Tempel atau ketik beberapa rencana (1 baris = 1 tugas). Mendukung besok, lusa, jam HH:mm, !tinggi.", fontSize = 11.sp, color = TrilogyColors.TextMuted)
+                        OutlinedTextField(
+                            value = dumpText,
+                            onValueChange = { dumpText = it },
+                            placeholder = { Text("Beli kabel USB\nBesok 10:00 kirim laporan !tinggi\nCek tagihan internet") },
+                            modifier = Modifier.fillMaxWidth().height(110.dp),
+                            maxLines = 6
+                        )
+                        Button(
+                            onClick = {
+                                val lines = dumpText.lines().map { it.trim().removePrefix("- ").removePrefix("* ").trim() }.filter { it.isNotBlank() }
+                                if (lines.isEmpty()) {
+                                    onDataChanged("Tulis minimal 1 baris rencana.")
+                                    return@Button
+                                }
+                                lines.forEach { raw ->
+                                    val low = raw.lowercase()
+                                    val d = when {
+                                        Regex("\\blusa\\b").containsMatchIn(low) -> today.plusDays(2)
+                                        Regex("\\bbesok\\b").containsMatchIn(low) -> today.plusDays(1)
+                                        else -> today
+                                    }
+                                    val tm = Regex("\\b([01]?\\d|2[0-3]):([0-5]\\d)\\b").find(raw)
+                                    val hhmm = if (tm != null) "${tm.groupValues[1].padStart(2, '0')}:${tm.groupValues[2]}" else "09:00"
+                                    val prio = when {
+                                        Regex("!tinggi\\b", RegexOption.IGNORE_CASE).containsMatchIn(raw) -> "Tinggi"
+                                        Regex("!rendah\\b", RegexOption.IGNORE_CASE).containsMatchIn(raw) -> "Rendah"
+                                        else -> "Normal"
+                                    }
+                                    val clean = raw
+                                        .replace(Regex("\\b(besok|lusa)\\b", RegexOption.IGNORE_CASE), "")
+                                        .replace(Regex("\\b([01]?\\d|2[0-3]):([0-5]\\d)\\b"), "")
+                                        .replace(Regex("!(tinggi|sedang|rendah)\\b", RegexOption.IGNORE_CASE), "")
+                                        .replace(Regex("\\s+"), " ").trim().ifBlank { raw }
+                                    val sid = "plan-${UUID.randomUUID().toString().take(12)}"
+                                    val data = JSONObject()
+                                        .put("sync_id", sid)
+                                        .put("name", clean)
+                                        .put("plan_type", "Tugas")
+                                        .put("status", "Not Started")
+                                        .put("progress", 0)
+                                        .put("priority", prio)
+                                        .put("target_datetime", "${d.format(DateTimeFormatter.ISO_LOCAL_DATE)} $hhmm")
+                                    repo.upsertLocalEdit("planer", "plans", sid, data)
+                                }
+                                dumpText = ""
+                                onDataChanged("Brain Dump: ${lines.size} rencana berhasil ditambahkan!")
+                                onDismiss()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(containerColor = TrilogyColors.PlanerRed)
+                        ) { Text("Ubah Jadi Rencana", fontSize = 12.sp) }
                     }
 
                     else -> {
-                        // E4: Quiet Hours & Pengingat Ganda + E5: Arsip > 30 hari
+                        // E4: Quiet Hours & Pengingat Ganda + H3: Mode Tenang + E5: Arsip > 30 hari
                         val ctx = LocalContext.current
                         val prefs = remember { ctx.getSharedPreferences("trilogy_planer_prefs", android.content.Context.MODE_PRIVATE) }
                         var quietHoursOn by remember { mutableStateOf(prefs.getBoolean("quiet_hours_on", true)) }
                         var doubleRemindOn by remember { mutableStateOf(prefs.getBoolean("double_remind_on", false)) }
+                        var calmModeOn by remember { mutableStateOf(prefs.getBoolean("calm_mode_on", false)) }
                         val oldDone = remember(plans) {
                             plans.filter {
                                 if (it.data.optString("status", "") != "Done" || it.data.optBoolean("archived", false)) return@filter false
@@ -563,6 +770,16 @@ fun PlanerSmartToolsDialog(
                                     Switch(checked = doubleRemindOn, onCheckedChange = {
                                         doubleRemindOn = it
                                         prefs.edit().putBoolean("double_remind_on", it).apply()
+                                    })
+                                }
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("Mode Tenang (Shame-Free)", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TrilogyColors.TextPrimary)
+                                        Text("Redam label merah 'Terlambat' menjadi nada lembut.", fontSize = 10.sp, color = TrilogyColors.TextMuted)
+                                    }
+                                    Switch(checked = calmModeOn, onCheckedChange = {
+                                        calmModeOn = it
+                                        prefs.edit().putBoolean("calm_mode_on", it).apply()
                                     })
                                 }
                             }

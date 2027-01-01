@@ -500,7 +500,7 @@ fun CatatanScreen(
                                 val data = JSONObject()
                                     .put("sync_id", sid)
                                     .put("name", taskTitle)
-                                    .put("plan_type", "Task")
+                                    .put("plan_type", "Tanpa Tenggat")
                                     .put("status", "Not Started")
                                     .put("progress", 0)
                                     .put("target_datetime", LocalDate.now().toString())

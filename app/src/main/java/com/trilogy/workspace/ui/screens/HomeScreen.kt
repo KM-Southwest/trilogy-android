@@ -202,7 +202,7 @@ fun HomeScreen(
                     OutlinedButton(onClick = {
                         val today = LocalDate.now().toString()
                         val totalPlans = plans.size.coerceAtLeast(1)
-                        val donePlans = plans.count { it.data.optString("status") == "Selesai" }
+                        val donePlans = plans.count { it.data.optString("status") == "Done" }
                         val pctDone = ((donePlans * 100.0) / totalPlans).toInt()
                         val txInc = txs.filter { it.data.optString("type") == "income" }
                             .sumOf { it.data.optDouble("amount_idr", it.data.optDouble("amount", 0.0)) }

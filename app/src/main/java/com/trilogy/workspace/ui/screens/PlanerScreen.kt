@@ -56,6 +56,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -101,6 +102,19 @@ private val LocalPlanSnoozeTrigger = compositionLocalOf<(LocalRecord, Int) -> Un
 private val LocalPlanAddTrigger = compositionLocalOf<() -> Unit> { {} }
 private val LocalPlanCompactMode = compositionLocalOf<Boolean> { false }
 private val LocalPlanPinTrigger = compositionLocalOf<(LocalRecord) -> Unit> { {} }
+private val LocalPlanFocusTrigger = compositionLocalOf<(LocalRecord) -> Unit> { {} }
+private val LocalPlanEnergyTrigger = compositionLocalOf<(LocalRecord, String) -> Unit> { { _, _ -> } }
+
+private fun safePlanStr(obj: JSONObject, key: String, fallback: String = ""): String {
+    if (obj.isNull(key)) return fallback
+    val v = obj.optString(key, fallback).trim()
+    return if (v.isBlank() || v.equals("null", ignoreCase = true)) fallback else v
+}
+
+private fun isPlanArchived(obj: JSONObject): Boolean =
+    obj.optBoolean("archived", false) ||
+        obj.optInt("is_archived", 0) == 1 ||
+        obj.optBoolean("is_archived", false)
 
 private val ymdRegex = Regex("^(\\d{4}-\\d{2}-\\d{2})")
 
@@ -128,14 +142,16 @@ fun PlanerScreen(
     var doneTxPlan by remember { mutableStateOf<LocalRecord?>(null) }
     var linkNotePlan by remember { mutableStateOf<LocalRecord?>(null) }
     var showPomodoro by remember { mutableStateOf(false) }
+    var activeFocusPlan by remember { mutableStateOf<LocalRecord?>(null) }
     var showRitual by remember { mutableStateOf(false) }
     var showSmartTools by remember { mutableStateOf(false) }
     var compactMode by remember { mutableStateOf(false) }
     var pomoWorkMode by remember { mutableStateOf(true) }
     var pomoRunning by remember { mutableStateOf(false) }
     var pomoSec by remember { mutableIntStateOf(25 * 60) }
+    var focusStartSec by remember { mutableIntStateOf(25 * 60) }
     var undoLabel by remember { mutableStateOf<String?>(null) }
-    val undoStack = remember { mutableListOf<Triple<String, String, String>>() } // (syncId, snapshot, label)
+    val undoStack = remember { mutableStateListOf<Triple<String, String, String>>() } // (syncId, snapshot, label)
     val ctxTop = LocalContext.current
 
     fun pushUndo(rec: LocalRecord, label: String) {
@@ -168,12 +184,12 @@ fun PlanerScreen(
 
     val plans = remember(revision) {
         repo.list("planer", "plans")
-            .filterNot { it.data.optBoolean("archived", false) }
+            .filterNot { isPlanArchived(it.data) }
             .sortedWith(
                 compareBy<LocalRecord> { it.data.optString("status", "") == "Done" }
                     .thenByDescending { it.data.optBoolean("pinned", false) }
-                    .thenBy { extractYmd(it.data.optString("target_datetime", "")).ifEmpty { "9999-12-31" } }
-                    .thenBy { it.data.optString("name", "") }
+                    .thenBy { extractYmd(safePlanStr(it.data, "target_datetime", "")).ifEmpty { "9999-12-31" } }
+                    .thenBy { safePlanStr(it.data, "name", "") }
             )
     }
     val goals = remember(revision) { repo.list("planer", "goals") }
@@ -186,10 +202,10 @@ fun PlanerScreen(
         next.put("progress", if (isNowDone) 100 else next.optInt("progress", 0).coerceAtMost(90))
         repo.upsertLocalEdit("planer", "plans", rec.syncId, next)
 
-        // Auto-reschedule if plan has recurrence (Harian / Mingguan / Bulanan)
-        val recMode = next.optString("recurrence", "Tidak")
+        // Auto-reschedule hanya jika plan benar-benar berulang (aman terhadap 'none' / 'null' dari PC)
+        val recMode = AlarmHelper.normalizeRecurrence(next.optString("recurrence", "Tidak"))
         var spawnedMsg = ""
-        if (isNowDone && recMode != "Tidak" && recMode.isNotBlank()) {
+        if (isNowDone && recMode != "Tidak") {
             val baseYmd = extractYmd(next.optString("target_datetime", ""))
             val baseDate = try {
                 if (baseYmd.isNotEmpty()) LocalDate.parse(baseYmd) else LocalDate.now()
@@ -200,18 +216,25 @@ fun PlanerScreen(
                 "Harian" -> baseDate.plusDays(1)
                 "Mingguan" -> baseDate.plusWeeks(1)
                 "Bulanan" -> baseDate.plusMonths(1)
-                else -> baseDate.plusDays(1)
+                "weekdays" -> {
+                    var d = baseDate.plusDays(1)
+                    while (d.dayOfWeek.value >= 6) d = d.plusDays(1)
+                    d
+                }
+                else -> null
             }
-            val timePart = next.optString("target_datetime", "").replace("T", " ").substringAfter(" ", "").take(5)
-            val nextDt = if (timePart.contains(":")) "$nextDate $timePart" else nextDate.toString()
-            val sid = "plan-${UUID.randomUUID().toString().take(12)}"
-            val clone = JSONObject(next.toString())
-                .put("sync_id", sid)
-                .put("status", "Not Started")
-                .put("progress", 0)
-                .put("target_datetime", nextDt)
-            repo.upsertLocalEdit("planer", "plans", sid, clone)
-            spawnedMsg = " Jadwal berikutnya ($recMode): $nextDate."
+            if (nextDate != null) {
+                val timePart = next.optString("target_datetime", "").replace("T", " ").substringAfter(" ", "").take(5)
+                val nextDt = if (timePart.contains(":")) "$nextDate $timePart" else nextDate.toString()
+                val sid = "plan-${UUID.randomUUID().toString().take(12)}"
+                val clone = JSONObject(next.toString())
+                    .put("sync_id", sid)
+                    .put("status", "Not Started")
+                    .put("progress", 0)
+                    .put("target_datetime", nextDt)
+                repo.upsertLocalEdit("planer", "plans", sid, clone)
+                spawnedMsg = " Jadwal berikutnya ($recMode): $nextDate."
+            }
         }
         onDataChanged((if (isNowDone) "Rencana ditandai selesai." else "Rencana dibuka kembali.") + spawnedMsg)
     }
@@ -306,12 +329,12 @@ fun PlanerScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             FilterChip(
                                 selected = pomoWorkMode,
-                                onClick = { pomoRunning = false; pomoWorkMode = true; pomoSec = 25 * 60 },
+                                onClick = { pomoRunning = false; pomoWorkMode = true; pomoSec = 25 * 60; focusStartSec = 25 * 60 },
                                 label = { Text("25m", fontSize = 10.sp) }
                             )
                             FilterChip(
                                 selected = !pomoWorkMode,
-                                onClick = { pomoRunning = false; pomoWorkMode = false; pomoSec = 5 * 60 },
+                                onClick = { pomoRunning = false; pomoWorkMode = false; pomoSec = 5 * 60; focusStartSec = 5 * 60 },
                                 label = { Text("5m", fontSize = 10.sp) }
                             )
                         }
@@ -323,8 +346,41 @@ fun PlanerScreen(
                         ) {
                             Text(if (pomoRunning) "Jeda" else "Mulai", fontSize = 12.sp)
                         }
-                        OutlinedButton(onClick = { pomoRunning = false; pomoSec = if (pomoWorkMode) 25 * 60 else 5 * 60 }) {
+                        OutlinedButton(onClick = { pomoSec += 5 * 60; focusStartSec += 5 * 60 }) {
+                            Text("+5m", fontSize = 12.sp, color = TrilogyColors.Secondary)
+                        }
+                        OutlinedButton(onClick = {
+                            val resetSec = if (pomoWorkMode) 25 * 60 else 5 * 60
+                            pomoRunning = false
+                            pomoSec = resetSec
+                            focusStartSec = resetSec
+                        }) {
                             Text("Reset", fontSize = 12.sp)
+                        }
+                    }
+                    activeFocusPlan?.let { fp ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "Target: ${safePlanStr(fp.data, "name", "")}",
+                                modifier = Modifier.weight(1f),
+                                fontSize = 11.sp,
+                                color = TrilogyColors.TextMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            TextButton(onClick = {
+                                val next = JSONObject(fp.data.toString())
+                                val elapsedSec = (focusStartSec - pomoSec).coerceAtLeast(60)
+                                val added = (elapsedSec + 59) / 60
+                                next.put("actual_minutes", next.optInt("actual_minutes", 0) + added)
+                                repo.upsertLocalEdit("planer", "plans", fp.syncId, next)
+                                onDataChanged("Durasi fokus (+${added}m) disimpan ke rencana.")
+                                activeFocusPlan = null
+                            }) { Text("Catat Aktual", fontSize = 10.sp, color = TrilogyColors.Ok) }
                         }
                     }
                 }
@@ -429,6 +485,21 @@ fun PlanerScreen(
                 repo.upsertLocalEdit("planer", "plans", rec.syncId, next)
                 onDataChanged(if (pinned) "Rencana disematkan ke atas." else "Semat dilepas.")
             },
+            LocalPlanFocusTrigger provides { rec ->
+                val estMin = rec.data.optInt("estimated_minutes", 25).coerceIn(5, 120)
+                activeFocusPlan = rec
+                pomoWorkMode = true
+                pomoSec = estMin * 60
+                focusStartSec = estMin * 60
+                pomoRunning = true
+                showPomodoro = true
+                onDataChanged("Fokus dimulai (${estMin}m): ${safePlanStr(rec.data, "name", "")}")
+            },
+            LocalPlanEnergyTrigger provides { rec, energyLevel ->
+                val next = JSONObject(rec.data.toString()).put("energy", energyLevel)
+                repo.upsertLocalEdit("planer", "plans", rec.syncId, next)
+                onDataChanged("Energi diatur ke $energyLevel.")
+            },
             LocalPlanSnoozeTrigger provides { rec, daysToAdd ->
                 val next = JSONObject(rec.data.toString())
                 val newDate = LocalDate.now().plusDays(daysToAdd.toLong())
@@ -505,8 +576,8 @@ fun PlanerScreen(
             onDismiss = { editingPlan = null },
             onSave = { updated ->
                 repo.upsertLocalEdit("planer", "plans", rec.syncId, updated)
-                val recMode = updated.optString("recurrence", "Tidak")
-                if (recMode != "Tidak" && recMode.isNotBlank()) {
+                val recMode = AlarmHelper.normalizeRecurrence(updated.optString("recurrence", "Tidak"))
+                if (recMode != "Tidak") {
                     AlarmHelper.scheduleReminder(
                         ctx,
                         rec.syncId,
@@ -519,6 +590,7 @@ fun PlanerScreen(
                 onDataChanged("Rencana '${updated.optString("name")}' diperbarui.")
             },
             onDelete = {
+                pushUndo(rec, "Dihapus: ${safePlanStr(rec.data, "name", "Rencana")}")
                 repo.softDelete("planer", "plans", rec.syncId)
                 editingPlan = null
                 onDataChanged("Rencana dihapus (siap sync).")
@@ -719,15 +791,26 @@ private fun TodayTab(
     onRescheduleOverdue: (List<LocalRecord>) -> Unit = {}
 ) {
     val today = todayYmd()
+    val ctxToday = LocalContext.current
+    val calmModeOn = remember {
+        ctxToday.getSharedPreferences("trilogy_planer_prefs", android.content.Context.MODE_PRIVATE)
+            .getBoolean("calm_mode_on", false)
+    }
+    var energyFilter by remember { mutableStateOf("Semua") }
+    fun matchesEnergy(rec: LocalRecord): Boolean {
+        if (energyFilter == "Semua") return true
+        val e = rec.data.optString("energy", "Sedang").ifBlank { "Sedang" }
+        return e.equals(energyFilter, ignoreCase = true)
+    }
     val overdue = plans.filter {
         val d = it.data
         val y = extractYmd(d.optString("target_datetime", ""))
-        d.optString("status", "") != "Done" && y.isNotEmpty() && y < today
+        d.optString("status", "") != "Done" && y.isNotEmpty() && y < today && matchesEnergy(it)
     }
     val dueTodayAll = plans.filter {
         val d = it.data
         val y = extractYmd(d.optString("target_datetime", ""))
-        d.optString("status", "") != "Done" && y == today
+        d.optString("status", "") != "Done" && y == today && matchesEnergy(it)
     }
     fun isEveningPlan(rec: LocalRecord): Boolean {
         val dt = rec.data.optString("target_datetime", "").replace("T", " ")
@@ -746,17 +829,37 @@ private fun TodayTab(
         d.optString("status", "") != "Done" && y.isEmpty()
     }
     val totalEstMin = dueTodayAll.sumOf { it.data.optInt("estimated_minutes", 0).coerceAtLeast(0) }
-    val topFocus = (overdue + dueToday).maxByOrNull {
-        when (it.data.optString("priority", "")) {
-            "Tinggi" -> 3
-            "Sedang" -> 2
-            else -> 1
+    val doneIds = remember(plans) { plans.filter { it.data.optString("status", "") == "Done" }.map { it.syncId }.toSet() }
+    val topFocus = (overdue + dueToday)
+        .filterNot { r ->
+            val dep = r.data.optString("blocked_by_id", "")
+            dep.isNotBlank() && dep != "null" && dep !in doneIds
         }
-    }
+        .maxByOrNull {
+            when (it.data.optString("priority", "")) {
+                "Tinggi" -> 3
+                "Sedang" -> 2
+                else -> 1
+            }
+        }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         DayTimelineMiniBar(plans)
         WeeklyDoneMiniChart(plans)
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Energi:", fontSize = 10.sp, color = TrilogyColors.TextMuted)
+            listOf("Semua", "Rendah", "Sedang", "Tinggi").forEach { e ->
+                FilterChip(
+                    selected = energyFilter == e,
+                    onClick = { energyFilter = e },
+                    label = { Text(e, fontSize = 10.sp) }
+                )
+            }
+        }
         if (topFocus != null) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -802,7 +905,13 @@ private fun TodayTab(
                 }
             }
         }
-        PlanSection("Terlambat", overdue, TrilogyColors.Danger, onToggle, onProgress)
+        PlanSection(
+            if (calmModeOn) "Tertunda — siap diatur ulang" else "Terlambat",
+            overdue,
+            if (calmModeOn) TrilogyColors.Secondary else TrilogyColors.Danger,
+            onToggle,
+            onProgress
+        )
         PlanSection("Hari Ini ($today)", dueToday, TrilogyColors.PlanerRed, onToggle, onProgress)
         if (dueEvening.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1287,7 +1396,7 @@ private fun PlanItemCard(
     val isPinned = d.optBoolean("pinned", false)
     val linkedNoteTitle = d.optString("linked_page_title", "").takeIf { it.isNotBlank() && it != "null" }
     val isHabit = planType.equals("Kebiasaan", ignoreCase = true) ||
-        (d.optString("recurrence", "Tidak").let { it.isNotBlank() && it != "Tidak" })
+        AlarmHelper.isRecurring(d.optString("recurrence", "Tidak"))
     val streakDays = d.optInt("streak_days", if (isHabit && done) 1 else 0)
     var dragAcc by remember(rec.syncId) { mutableStateOf(0f) }
     var hapticFired by remember(rec.syncId) { mutableStateOf(false) }
@@ -1432,7 +1541,29 @@ private fun PlanItemCard(
                     }
                 }
                 val onSnoozePlan = LocalPlanSnoozeTrigger.current
+                val onFocusPlan = LocalPlanFocusTrigger.current
+                val onEnergyPlan = LocalPlanEnergyTrigger.current
+                val currentEnergy = d.optString("energy", "Sedang").ifBlank { "Sedang" }
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Energi:", fontSize = 10.sp, color = TrilogyColors.TextMuted)
+                    listOf("Rendah", "Sedang", "Tinggi").forEach { e ->
+                        FilterChip(
+                            selected = currentEnergy.equals(e, ignoreCase = true),
+                            onClick = { onEnergyPlan(rec, e) },
+                            label = { Text(e, fontSize = 10.sp) }
+                        )
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (!done) {
+                        OutlinedButton(onClick = { onFocusPlan(rec) }) {
+                            Text("▶ Fokus", fontSize = 10.sp, color = TrilogyColors.Ok)
+                        }
+                    }
                     OutlinedButton(onClick = { onPinPlan(rec) }) {
                         Text(if (isPinned) "Lepas Pin" else "Pin Atas", fontSize = 10.sp, color = TrilogyColors.CatatanYellow)
                     }
@@ -1848,6 +1979,9 @@ private fun DailyRitualDialog(
         val y = extractYmd(it.data.optString("target_datetime", ""))
         it.data.optString("status", "") == "Done" && y == today
     }
+    val ctxRit = LocalContext.current
+    val prefsRit = remember { ctxRit.getSharedPreferences("trilogy_planer_prefs", android.content.Context.MODE_PRIVATE) }
+    var todayMood by remember { mutableStateOf(prefsRit.getString("mood_$today", "") ?: "") }
     var mode by remember { mutableIntStateOf(if (java.time.LocalTime.now().hour < 16) 0 else 1) }
 
     AlertDialog(
@@ -1865,6 +1999,19 @@ private fun DailyRitualDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = mode == 0, onClick = { mode = 0 }, label = { Text("Pagi", fontSize = 11.sp) })
                     FilterChip(selected = mode == 1, onClick = { mode = 1 }, label = { Text("Malam", fontSize = 11.sp) })
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Energi:", fontSize = 10.sp, color = TrilogyColors.TextMuted)
+                    listOf("Lelah", "Biasa", "Prima").forEach { m ->
+                        FilterChip(
+                            selected = todayMood == m,
+                            onClick = {
+                                todayMood = m
+                                prefsRit.edit().putString("mood_$today", m).apply()
+                            },
+                            label = { Text(m, fontSize = 10.sp) }
+                        )
+                    }
                 }
                 if (mode == 0) {
                     Text(

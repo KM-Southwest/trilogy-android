@@ -45,7 +45,7 @@ class ReminderReceiver : BroadcastReceiver() {
         val syncId = intent.getStringExtra(AlarmHelper.EXTRA_SYNC_ID) ?: ""
         val recurrence = intent.getStringExtra(AlarmHelper.EXTRA_RECURRENCE) ?: "Tidak"
         val rawTarget = intent.getStringExtra(AlarmHelper.EXTRA_TARGET_RAW) ?: ""
-        if (syncId.isNotEmpty() && recurrence != "Tidak" && recurrence.isNotBlank()) {
+        if (syncId.isNotEmpty() && AlarmHelper.isRecurring(recurrence)) {
             AlarmHelper.scheduleNextRecurring(context, syncId, title, recurrence, rawTarget)
         }
     }

@@ -152,6 +152,7 @@ class MainActivity : FragmentActivity() {
                     TrilogyApp(
                         store = store,
                         themePreset = themePreset,
+                        initialModule = intent?.getStringExtra("open_module"),
                         onThemeChanged = { nextKey ->
                             store.themePreset = nextKey
                             themePreset = nextKey
@@ -282,6 +283,7 @@ private enum class AppTab(val key: String, val label: String, val icon: ImageVec
 fun TrilogyApp(
     store: SecureStore,
     themePreset: String,
+    initialModule: String? = null,
     onThemeChanged: (String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -289,7 +291,17 @@ fun TrilogyApp(
     val repo = remember { LocalRepository(context) }
     val scope = rememberCoroutineScope()
 
-    var activeTab by remember { mutableStateOf(AppTab.HOME) }
+    var activeTab by remember {
+        mutableStateOf(
+            when (initialModule?.lowercase()) {
+                "planer" -> AppTab.PLANER
+                "keuangan" -> AppTab.KEUANGAN
+                "catatan" -> AppTab.CATATAN
+                "akun", "settings" -> AppTab.AKUN
+                else -> AppTab.HOME
+            }
+        )
+    }
     var appMode by remember { mutableStateOf(store.appMode) }
     var signedIn by remember { mutableStateOf(store.isSignedIn()) }
     var userEmail by remember { mutableStateOf(store.userEmail) }
@@ -304,9 +316,10 @@ fun TrilogyApp(
     var settingsInitialTab by remember { mutableIntStateOf(0) }
     var showBackupReminder by remember { mutableStateOf(store.isFullBackupDue()) }
 
-    // Schedule unified daily reminder (Planer + Keuangan) automatically
+    // Schedule unified daily reminder & refresh Planer home widget automatically
     LaunchedEffect(dataRevision) {
         UnifiedReminderScheduler.scheduleDailySummary(context, repo)
+        com.trilogy.workspace.widget.TrilogyPlanerWidget.refreshAll(context)
     }
 
     // Receive live progress & completion events from SyncForegroundService
