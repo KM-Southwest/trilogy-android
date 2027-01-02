@@ -584,6 +584,8 @@ private fun BackupSystemTab(
         }
     }
 
+    LanSyncCard(repo = repo, onDataChanged = onDataChanged)
+
     var showResetDialog by remember { mutableStateOf(false) }
     var resetBusy by remember { mutableStateOf(false) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
