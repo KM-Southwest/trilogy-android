@@ -1,6 +1,7 @@
 package com.trilogy.workspace.cloud
 
 import android.content.Context
+import android.os.Build
 import com.trilogy.workspace.data.LocalRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -48,6 +49,14 @@ class LanSyncClient(context: Context) {
 
     val isPaired: Boolean
         get() = deviceId.isNotBlank() && pairingToken.isNotBlank()
+
+    private val localDeviceName: String
+        get() {
+            val mfr = Build.MANUFACTURER.orEmpty().trim()
+            val mdl = Build.MODEL.orEmpty().trim()
+            val raw = if (mdl.startsWith(mfr, ignoreCase = true)) mdl else "$mfr $mdl".trim()
+            return raw.ifBlank { "HP Android" }.take(48)
+        }
 
     fun getSyncHistory(): List<String> {
         val raw = prefs.getString("sync_history", "") ?: ""
@@ -128,9 +137,11 @@ class LanSyncClient(context: Context) {
                 readTimeout = 8000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("X-Device-Name", localDeviceName)
                 if (syncPin.isNotBlank()) setRequestProperty("X-Sync-Pin", syncPin.trim())
             }
-            conn.outputStream.use { it.write("{}".toByteArray()) }
+            val pairBody = JSONObject().put("device_name", localDeviceName).toString()
+            conn.outputStream.use { it.write(pairBody.toByteArray(Charsets.UTF_8)) }
             val code = conn.responseCode
             val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
                 ?.let { BufferedReader(InputStreamReader(it)).readText() } ?: ""
@@ -179,6 +190,7 @@ class LanSyncClient(context: Context) {
 
                 val reqBody = JSONObject()
                     .put("since", lastSyncAt)
+                    .put("device_name", localDeviceName)
                     .put("incoming", incoming)
 
                 val conn = (URL("$targetUrl/sync/delta").openConnection() as HttpURLConnection).apply {
@@ -188,6 +200,7 @@ class LanSyncClient(context: Context) {
                     doOutput = true
                     setRequestProperty("Content-Type", "application/json")
                     setRequestProperty("X-Pairing-Token", pairingToken)
+                    setRequestProperty("X-Device-Name", localDeviceName)
                 }
                 conn.outputStream.use { it.write(reqBody.toString().toByteArray(Charsets.UTF_8)) }
                 val code = conn.responseCode
