@@ -41,7 +41,7 @@ private data class OrbitNode(
 
 /**
  * Widget Trio Orbit 3D animasi 60fps menggunakan Jetpack Compose Canvas.
- * Planer = Merah (#E53935), Keuangan = Oren (#F97316), Catatan = Kuning (#FACC15).
+ * Planer = Merah (#E53935), Keuangan = Oren (#F97316), Catatan = Kuning (#FACC15), Transfer = Emerald (#34D399).
  */
 @Composable
 fun TrioOrbit3D(
@@ -64,8 +64,9 @@ fun TrioOrbit3D(
 
     val nodes = listOf(
         OrbitNode("planer", TrilogyColors.PlanerRed, 0f),
-        OrbitNode("keuangan", TrilogyColors.KeuanganOrange, 2.094395f),
-        OrbitNode("catatan", TrilogyColors.CatatanYellow, 4.18879f),
+        OrbitNode("keuangan", TrilogyColors.KeuanganOrange, (0.5 * PI).toFloat()),
+        OrbitNode("catatan", TrilogyColors.CatatanYellow, PI.toFloat()),
+        OrbitNode("transfer", Color(0xFF34D399), (1.5 * PI).toFloat()),
     )
 
     Canvas(
@@ -94,7 +95,7 @@ fun TrioOrbit3D(
                         val dy = tap.y - y
                         dx * dx + dy * dy <= 70f * 70f
                     }
-                    if (hit != null) onSelectModule(hit.key)
+                    if (hit != null) onSelectModule(if (hit.key == "transfer") "settings" else hit.key)
                 }
             }
     ) {
