@@ -95,6 +95,7 @@ fun SummaryInteractiveDashboard(
     dateTo: String,
     onDateFromChange: (String) -> Unit,
     onDateToChange: (String) -> Unit,
+    privacyMode: Boolean = false,
 ) {
     var datasetKey by remember { mutableStateOf("expense_cat") }
     var chartType by remember { mutableStateOf("donut") } // donut, pie, bar, hbar
@@ -340,12 +341,14 @@ fun SummaryInteractiveDashboard(
     }
     val totalValue = entries.sumOf { it.value }.coerceAtLeast(1.0)
 
+    fun fmtRpP(amount: Double): String = if (privacyMode) "Rp ••••••" else fmtRp(amount)
+
     fun formatValue(v: Double): String {
         val pct = (v / totalValue * 100.0).toInt()
         return when (valMode) {
-            "nominal" -> fmtRp(v)
+            "nominal" -> fmtRpP(v)
             "percent" -> "$pct%"
-            else -> "${fmtRp(v)} · $pct%"
+            else -> "${fmtRpP(v)} · $pct%"
         }
     }
 
@@ -354,12 +357,12 @@ fun SummaryInteractiveDashboard(
         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        MiniKpiCard("Total Aset", fmtRp(liquidAssets), TrilogyColors.Ok)
-        MiniKpiCard("Investasi", fmtRp(investmentMarket), Color(0xFF60A5FA))
-        MiniKpiCard("Liabilitas", fmtRp(activeDebt), TrilogyColors.Danger)
-        MiniKpiCard("Net Worth", fmtRp(netWorth), if (netWorth >= 0) TrilogyColors.Secondary else TrilogyColors.Danger)
-        MiniKpiCard("Pemasukan", fmtRp(income), TrilogyColors.Ok)
-        MiniKpiCard("Pengeluaran", fmtRp(expense), TrilogyColors.Danger)
+        MiniKpiCard("Total Aset", fmtRpP(liquidAssets), TrilogyColors.Ok)
+        MiniKpiCard("Investasi", fmtRpP(investmentMarket), Color(0xFF60A5FA))
+        MiniKpiCard("Liabilitas", fmtRpP(activeDebt), TrilogyColors.Danger)
+        MiniKpiCard("Net Worth", fmtRpP(netWorth), if (netWorth >= 0) TrilogyColors.Secondary else TrilogyColors.Danger)
+        MiniKpiCard("Pemasukan", fmtRpP(income), TrilogyColors.Ok)
+        MiniKpiCard("Pengeluaran", fmtRpP(expense), TrilogyColors.Danger)
     }
 
     // --- Burn Rate Harian, Proyeksi & Komparasi MoM ---
@@ -384,7 +387,7 @@ fun SummaryInteractiveDashboard(
                 Column {
                     Text("Rata-rata / Hari", fontSize = 10.sp, color = TrilogyColors.TextMuted)
                     Text(
-                        fmtRp(dailyBurnRate),
+                        fmtRpP(dailyBurnRate),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         color = TrilogyColors.TextPrimary,
@@ -394,7 +397,7 @@ fun SummaryInteractiveDashboard(
                 Column(horizontalAlignment = Alignment.End) {
                     Text("Proyeksi Akhir Bulan", fontSize = 10.sp, color = TrilogyColors.TextMuted)
                     Text(
-                        fmtRp(projectedMonthExp),
+                        fmtRpP(projectedMonthExp),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         color = TrilogyColors.Warn,
@@ -424,7 +427,7 @@ fun SummaryInteractiveDashboard(
                 byCurrency.forEach { (cur, triple) ->
                     val (incN, expN, netI) = triple
                     val labelTxt = if (showConvertedIdr) {
-                        "Net ${fmtRp(netI)}"
+                        "Net ${fmtRpP(netI)}"
                     } else {
                         val nf = NumberFormat.getNumberInstance(Locale("id", "ID")).apply { maximumFractionDigits = 2 }
                         "+${nf.format(incN)} / -${nf.format(expN)} $cur"
@@ -593,7 +596,7 @@ fun SummaryInteractiveDashboard(
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                     Text("Total", fontSize = 10.sp, color = TrilogyColors.TextMuted)
                                     Text(
-                                        fmtRp(totalValue),
+                                        fmtRpP(totalValue),
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = TrilogyColors.TextPrimary,

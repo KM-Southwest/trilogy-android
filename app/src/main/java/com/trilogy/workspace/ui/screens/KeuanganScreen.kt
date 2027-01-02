@@ -1339,6 +1339,7 @@ private fun SummaryTab(repo: LocalRepository, revision: Int, privacyMode: Boolea
         dateTo = dateTo,
         onDateFromChange = { dateFrom = it },
         onDateToChange = { dateTo = it },
+        privacyMode = privacyMode,
     )
 
     Card(colors = CardDefaults.cardColors(containerColor = TrilogyColors.BgSurface), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
