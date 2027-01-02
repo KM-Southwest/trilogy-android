@@ -49,6 +49,16 @@ class LanSyncClient(context: Context) {
     val isPaired: Boolean
         get() = deviceId.isNotBlank() && pairingToken.isNotBlank()
 
+    fun getSyncHistory(): List<String> {
+        val raw = prefs.getString("sync_history", "") ?: ""
+        return if (raw.isBlank()) emptyList() else raw.split("||").filter { it.isNotBlank() }
+    }
+
+    private fun recordSyncHistory(entry: String) {
+        val updated = (listOf(entry) + getSyncHistory()).take(5)
+        prefs.edit().putString("sync_history", updated.joinToString("||")).apply()
+    }
+
     fun unpair() {
         prefs.edit().clear().apply()
     }
@@ -211,6 +221,8 @@ class LanSyncClient(context: Context) {
                 val serverTime = resp.optString("server_time", Instant.now().toString())
                 lastUrl = targetUrl
                 lastSyncAt = serverTime
+                val stamp = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("dd/MM HH:mm"))
+                recordSyncHistory("$stamp · $pulled baris · 0 kuota")
                 LanSyncResult(pulledRows = pulled, serverTime = serverTime, url = targetUrl)
             }
         }

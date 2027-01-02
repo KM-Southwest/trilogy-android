@@ -25,6 +25,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.trilogy.workspace.cloud.LanSyncClient
 import com.trilogy.workspace.data.LocalRepository
 import com.trilogy.workspace.ui.theme.TrilogyColors
@@ -45,6 +48,7 @@ fun LanSyncCard(
     var qrInput by remember { mutableStateOf("") }
     var msg by remember { mutableStateOf(if (client.isPaired) "Terpasang dengan ${client.deviceId} (${client.lastUrl})" else "Belum di-pair dengan PC") }
     var busy by remember { mutableStateOf(false) }
+    var history by remember { mutableStateOf(client.getSyncHistory()) }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -95,6 +99,7 @@ fun LanSyncCard(
                                 msg = "Menjalankan LAN Delta Sync..."
                                 client.runLanDeltaSync(repo, pcUrl).onSuccess { r ->
                                     onDataChanged()
+                                    history = client.getSyncHistory()
                                     msg = "LAN Sync OK! (${r.pulledRows} baris • ${r.url})"
                                 }.onFailure { err ->
                                     msg = "Gagal: ${err.message}"
@@ -142,6 +147,35 @@ fun LanSyncCard(
                     },
                 ) { Text("Pair 1× via URL + PIN Sync", fontSize = 12.sp) }
 
+                Button(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = TrilogyColors.Accent,
+                        contentColor = TrilogyColors.TextPrimary,
+                    ),
+                    onClick = {
+                        val opts = GmsBarcodeScannerOptions.Builder()
+                            .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+                            .enableAutoZoom()
+                            .build()
+                        val scanner = GmsBarcodeScanning.getClient(ctx, opts)
+                        scanner.startScan()
+                            .addOnSuccessListener { barcode ->
+                                val raw = barcode.rawValue ?: ""
+                                client.pairFromQrJson(raw).onSuccess { (did, url) ->
+                                    pairedDevice = did
+                                    pcUrl = url
+                                    msg = "Pairing QR kamera berhasil dengan $did!"
+                                }.onFailure { err ->
+                                    msg = "QR tidak valid: ${err.message}"
+                                }
+                            }
+                            .addOnFailureListener { err ->
+                                msg = "Scanner kamera batal / gagal: ${err.message}"
+                            }
+                    },
+                ) { Text("📷 Scan QR Pairing (Kamera)", fontSize = 12.sp) }
+
                 OutlinedTextField(
                     value = qrInput,
                     onValueChange = { qrInput = it },
@@ -171,6 +205,12 @@ fun LanSyncCard(
                         msg = "Pairing dihapus. Pair ulang untuk Auto LAN Sync."
                     },
                 ) { Text("Reset / Cabut Pairing", fontSize = 11.sp, color = TrilogyColors.Danger) }
+            }
+            if (history.isNotEmpty()) {
+                Text("Riwayat 5 LAN Sync Terakhir:", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = TrilogyColors.Secondary)
+                history.forEach { h ->
+                    Text("• $h", fontSize = 10.sp, color = TrilogyColors.TextMuted)
+                }
             }
         }
     }

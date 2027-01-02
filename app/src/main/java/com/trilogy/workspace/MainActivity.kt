@@ -86,6 +86,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.trilogy.workspace.alarm.AlarmHelper
 import com.trilogy.workspace.alarm.UnifiedReminderScheduler
+import com.trilogy.workspace.cloud.LanSyncClient
 import com.trilogy.workspace.cloud.PinSecurity
 import com.trilogy.workspace.cloud.SecureStore
 import com.trilogy.workspace.cloud.SupabaseClient
@@ -451,6 +452,25 @@ fun TrilogyApp(
     }
 
     // Wave 1: Smart BackHandler (returns to Beranda before exiting app)
+    // Auto LAN Delta Sync silently on startup if paired PC is on the same Wi-Fi
+    LaunchedEffect(Unit) {
+        val lanClient = LanSyncClient(context)
+        if (lanClient.isPaired) {
+            val found = lanClient.discoverPcOnLan(timeoutMs = 3000)
+            if (found != null && found.deviceId == lanClient.deviceId) {
+                lanClient.runLanDeltaSync(repo, found.url).onSuccess { r ->
+                    dataRevision++
+                    statusMsg = "LAN Sync otomatis OK (${r.pulledRows} baris · 0 kuota)"
+                    android.widget.Toast.makeText(
+                        context,
+                        "LAN Sync selesai · 0 kuota",
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
+        }
+    }
+
     BackHandler(enabled = activeTab != AppTab.HOME) {
         activeTab = AppTab.HOME
     }
